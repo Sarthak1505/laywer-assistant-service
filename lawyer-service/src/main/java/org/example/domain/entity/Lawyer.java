@@ -32,8 +32,8 @@ public class Lawyer {
     private String stateCode;
     @Column(nullable = false)
     private String district;
-    @Column(name = "court_codes", columnDefinition = "text[]")
-    private List<String> courtCodes;
+    @Column(name = "court_complex_codes", columnDefinition = "text[]")
+    private List<String> courtComplexCodes;
     // add converter to encrypt number
     @Column(name = "whatsapp_number", nullable = false)
     private String whatsappNumber;
