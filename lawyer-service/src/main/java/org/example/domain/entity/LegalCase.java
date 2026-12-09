@@ -7,6 +7,8 @@ import lombok.Getter;
 import lombok.NoArgsConstructor;
 import lombok.Setter;
 import org.example.domain.entity.enums.CaseStatus;
+import org.hibernate.annotations.JdbcTypeCode;
+import org.hibernate.type.SqlTypes;
 
 import java.time.LocalDate;
 import java.time.LocalDateTime;
@@ -28,36 +30,46 @@ public class LegalCase {
     private UUID id;
     @Column(name = "cnr", unique = true, nullable = false)
     private String cnr;
-    @ManyToOne(fetch = FetchType.LAZY)
-    @JoinColumn(name = "lawyer_id", nullable = false)
-    private Lawyer lawyer;
     @Column(name = "case_title")
     private String caseTitle;
     @Column(name = "case_type")
     private String caseType;
     @Column(name = "case_number")
     private String caseNumber;
+    @Column(name = "case_year")
+    private String caseYear;
     @Enumerated(EnumType.STRING)
     @Column(name = "case_status")
     private CaseStatus caseStatus;
+    @Column(name = "case_stage")
+    private String caseStage;
     @Column(name = "court_code")
     private String courtCode;
     @Column(name = "court_name")
     private String courtName;
+    @Column(name = "court_number")
+    private String courtNumber;
     @Column(name = "judge_name")
     private String judgeName;
+    @JdbcTypeCode(SqlTypes.ARRAY)
     @Column(name = "petitioners", columnDefinition = "text[]")
     private List<String> petitioners;
+    @JdbcTypeCode(SqlTypes.ARRAY)
     @Column(name = "respondents", columnDefinition = "text[]")
     private List<String> respondents;
+    @JdbcTypeCode(SqlTypes.ARRAY)
     @Column(name = "petitioner_advocates", columnDefinition = "text[]")
     private List<String> petitionerAdvocates;
+    @JdbcTypeCode(SqlTypes.ARRAY)
     @Column(name = "respondent_advocates", columnDefinition = "text[]")
     private List<String> respondentAdvocates;
+    // eCourts gives dates without a time, so LocalDate (not LocalDateTime)
     @Column(name = "next_hearing_date")
-    private LocalDateTime nextHearingDate;
+    private LocalDate nextHearingDate;
     @Column(name = "previous_hearing_date")
-    private LocalDateTime previousHearingDate;
+    private LocalDate previousHearingDate;
+    @Column(name = "first_hearing_date")
+    private LocalDate firstHearingDate;
     @Column(name = "filing_date")
     private LocalDate filingDate;
     @Column(name = "decision_date")
@@ -68,14 +80,11 @@ public class LegalCase {
     @Column(name = "hearing_count")
     @Builder.Default
     private Integer hearingCount = 0;
-    @Column(name = "tracked")
-    @Builder.Default
-    private Boolean tracked = true;
+    // tracked and lastNotifiedAt are per lawyer, so they live in LawyerCase
     @Column(name = "last_checked_at")
     private LocalDateTime lastCheckedAt;
-    @Column(name = "last_notified_at")
-    private LocalDateTime lastNotifiedAt;
-    // add converter/type for jsonb mapping
+    // the scraper's full JSON for this case, kept for diffing on the next refresh
+    @JdbcTypeCode(SqlTypes.JSON)
     @Column(name = "last_scraped_data", columnDefinition = "jsonb")
     private Map<String, Object> lastScrapedData;
     @Column(name = "created_at")
