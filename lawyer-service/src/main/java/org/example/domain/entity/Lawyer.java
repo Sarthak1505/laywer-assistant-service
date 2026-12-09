@@ -6,6 +6,8 @@ import lombok.Builder;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
 import lombok.Setter;
+import org.hibernate.annotations.JdbcTypeCode;
+import org.hibernate.type.SqlTypes;
 
 import java.time.LocalDateTime;
 import java.util.List;
@@ -32,6 +34,7 @@ public class Lawyer {
     private String stateCode;
     @Column(nullable = false)
     private String district;
+    @JdbcTypeCode(SqlTypes.ARRAY)
     @Column(name = "court_complex_codes", columnDefinition = "text[]")
     private List<String> courtComplexCodes;
     // add converter to encrypt number
@@ -47,8 +50,6 @@ public class Lawyer {
     private LocalDateTime onboardedAt;
     @Column(name = "last_refreshed_at")
     private LocalDateTime lastRefreshedAt;
-    @OneToMany(mappedBy = "lawyer", cascade = CascadeType.ALL, fetch = FetchType.LAZY)
-    private List<LegalCase> legalCases;
     @Column(name = "updated_at")
     private LocalDateTime updatedAt;
 }

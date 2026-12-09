@@ -18,12 +18,11 @@ public class CaseHistory {
     @Id
     @GeneratedValue(strategy = GenerationType.UUID)
     private UUID id;
+    // a change (e.g. new hearing date) is a fact about the case; every lawyer
+    // linked to it through LawyerCase is notified
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "case_id", nullable = false)
     private LegalCase legalCase;
-    @ManyToOne(fetch = FetchType.LAZY)
-    @JoinColumn(name = "lawyer_id", nullable = false)
-    private Lawyer lawyer;
     @Column(name = "field_changed", nullable = false)
     private String fieldChanged;
     @Column(name = "old_value")
