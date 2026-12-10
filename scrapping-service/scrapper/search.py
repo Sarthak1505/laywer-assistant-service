@@ -17,8 +17,37 @@ def _choose(driver, select_id, visible_text):
     Select(driver.find_element(By.ID, select_id)).select_by_visible_text(visible_text)
 
 
+def complex_code_of(option_value):
+    """'1140025@6,7@N' -> '1140025'. A court complex option's value starts with its code,
+    followed by the establishment codes inside it (6 and 7 for Sohna)."""
+    return option_value.split("@", 1)[0].strip()
+
+
+def find_complex_option(options, wanted):
+    """options: [(value, visible_text), ...] from the dropdown. wanted: a complex code
+    ('1140025') or its visible name ('Judicial Complex, Sohna').
+    Returns the matching option's value, or None."""
+    wanted = wanted.strip()
+    for value, text in options:
+        if value and (complex_code_of(value) == wanted or text.strip() == wanted):
+            return value
+    return None
+
+
+def _choose_court_complex(driver, court_complex):
+    select = Select(driver.find_element(By.ID, "court_complex_code"))
+    options = [(o.get_attribute("value") or "", o.get_attribute("textContent") or "") for o in select.options]
+
+    value = find_complex_option(options, court_complex)
+    if value is None:
+        available = ", ".join(f"{complex_code_of(v)} = {t.strip()}" for v, t in options if v)
+        raise ValueError(f"No court complex {court_complex!r} in this district. Available: {available}")
+    select.select_by_value(value)
+
+
 def search_by_bar_code(driver, state, district, court_complex, bar_state, bar_code, bar_year):
-    """Fills the Advocate > Bar Code search and returns the results box element."""
+    """Fills the Advocate > Bar Code search and returns the results box element.
+    court_complex can be the complex code ('1140025') or its name ('Judicial Complex, Sohna')."""
     wait = WebDriverWait(driver, config.WAIT_TIMEOUT_SEC)
     driver.get(config.CASE_STATUS_URL)
 
@@ -30,7 +59,7 @@ def search_by_bar_code(driver, state, district, court_complex, bar_state, bar_co
     _choose(driver, "sess_dist_code", district)
 
     _wait_for_options(wait, "court_complex_code")
-    _choose(driver, "court_complex_code", court_complex)
+    _choose_court_complex(driver, court_complex)
 
     # 2. Open the Advocate tab and pick "Bar Code"
     wait.until(EC.element_to_be_clickable((By.ID, "advname-tabMenu"))).click()
