@@ -28,7 +28,8 @@ def parse_args(argv=None):
     arg_parser = argparse.ArgumentParser(description="Scrape an advocate's pending cases from eCourts.")
     arg_parser.add_argument("--state", required=True, help='exactly as in the dropdown, e.g. "Haryana"')
     arg_parser.add_argument("--district", required=True, help='e.g. "Gurugram"')
-    arg_parser.add_argument("--court-complex", required=True, help='e.g. "Judicial Complex, Sohna"')
+    arg_parser.add_argument("--court-complex", required=True,
+                            help='complex code (e.g. 1140025, as stored for the lawyer) or name (e.g. "Judicial Complex, Sohna")')
     arg_parser.add_argument("--bar", required=True, type=parse_bar_number,
                             help="bar registration number, e.g. PH/2624/2024")
     arg_parser.add_argument("--pretty", action="store_true", help="indent the JSON (for reading it yourself)")

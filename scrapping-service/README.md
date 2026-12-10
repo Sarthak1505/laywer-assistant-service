@@ -27,6 +27,8 @@ cd scrapper
 
 A Chrome window opens; type the CAPTCHA in it, then press Enter in the terminal.
 
+`--court-complex` takes either the complex's name or its code (`--court-complex 1140025`), which is what `lawyer-service` stores in `Lawyer.courtComplexCodes`. An unknown value fails with the list of complexes available in that district.
+
 | Stream | Content |
 |---|---|
 | stdout | only the JSON list of cases (camelCase keys matching `LegalCase`) |
