@@ -6,6 +6,7 @@ from selenium.webdriver.support.select import Select
 from selenium.webdriver.support.wait import WebDriverWait
 
 import config
+from errors import InvalidInputError
 
 
 def _wait_for_options(wait, select_id):
@@ -41,7 +42,7 @@ def _choose_court_complex(driver, court_complex):
     value = find_complex_option(options, court_complex)
     if value is None:
         available = ", ".join(f"{complex_code_of(v)} = {t.strip()}" for v, t in options if v)
-        raise ValueError(f"No court complex {court_complex!r} in this district. Available: {available}")
+        raise InvalidInputError(f"No court complex {court_complex!r} in this district. Available: {available}")
     select.select_by_value(value)
 
 

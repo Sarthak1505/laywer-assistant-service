@@ -33,7 +33,26 @@ A Chrome window opens; type the CAPTCHA in it, then press Enter in the terminal.
 |---|---|
 | stdout | only the JSON list of cases (camelCase keys matching `LegalCase`) |
 | stderr | progress messages, the CAPTCHA prompt, errors |
-| exit code | `0` success, `1` scrape failed, `2` bad arguments |
+| exit code | see below |
+
+| Exit code | Meaning | What the caller should do |
+|---|---|---|
+| `0` | success | parse stdout |
+| `1` | unexpected error (a bug) | log it, alert a developer |
+| `2` | bad input (arguments, unknown court complex) | fix the request; don't retry |
+| `3` | eCourts down or too slow | retry later with growing gaps |
+| `4` | blocked by eCourts (its "Search Page not Found here" page) | pause **all** scraping from this IP for hours |
+| `5` | page layout changed (an element the scraper relies on is missing) | don't retry; update the scraper |
+
+On any non-zero exit, stdout is empty, so the caller never parses half a result.
+
+### Evening refresh: `--skip-details`
+
+```sh
+../.venv/bin/python main.py ... --skip-details HRGRA00005482025,HRGRA10020042026
+```
+
+The search still lists every case (one CAPTCHA), but the detail pages of the CNRs given are not opened. Pass the cases you already have whose next hearing hasn't happened yet. They appear in the output with `"detailsFetched": false` and list data only; every other case, including any CNR you didn't know about, gets full details and `"detailsFetched": true`. A CNR you track that is missing from the output is no longer pending (disposed or transferred).
 
 ## Layout
 
@@ -45,6 +64,7 @@ A Chrome window opens; type the CAPTCHA in it, then press Enter in the terminal.
 | `scrapper/parser.py` | results table → cases, detail page → detail fields |
 | `scrapper/scraper.py` | the flow: search once, then open each case |
 | `scrapper/normalizer.py` | pure clean-up functions (dates, names, court/judge, CNR) |
+| `scrapper/errors.py` | failure types and their exit codes; classifies Selenium errors |
 | `scrapper/main.py` | command-line entry point, prints JSON |
 
 ## Tests
@@ -59,6 +79,6 @@ No browser or network needed: they cover the normalizer and argument parsing.
 ## Known limitations
 
 - The CAPTCHA is solved manually (stdin prompt).
-- A wrong CAPTCHA currently ends in a timeout rather than a clear message.
+- A wrong CAPTCHA isn't detected yet: depending on how eCourts reports it, the run ends as "0 cases" (with the site's message logged) or as a timeout (exit 3). Detecting it needs one look at what the site shows for a wrong CAPTCHA.
 - Only the first petitioner/respondent from the results list is captured.
 - Disposed cases are reported with `caseStatus: "UNKNOWN"` (not seen yet).
