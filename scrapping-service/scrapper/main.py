@@ -2,6 +2,7 @@
 
 Usage:
     python main.py --state Haryana --district Gurugram --court-complex 1140025 --bar PH/2624/2024
+    python main.py ... --court-complex 1140024 --court-complex 1140025   (several courts, one browser session)
     python main.py ... --skip-details HRGRA00005482025,HRGRA10020042026   (evening refresh)
 
 stdout    : ONLY the JSON list of cases (so the Java service can parse it)
@@ -36,12 +37,22 @@ def parse_cnr_list(value):
     return frozenset(cnrs)
 
 
+def parse_complex(value):
+    """One court complex: a code ('1140025') or a name ('Judicial Complex, Sohna').
+    Not comma-separated on purpose: complex names themselves contain commas."""
+    if not value.strip():
+        raise argparse.ArgumentTypeError("court complex can't be empty")
+    return value.strip()
+
+
 def parse_args(argv=None):
     arg_parser = argparse.ArgumentParser(description="Scrape an advocate's pending cases from eCourts.")
     arg_parser.add_argument("--state", required=True, help='exactly as in the dropdown, e.g. "Haryana"')
     arg_parser.add_argument("--district", required=True, help='e.g. "Gurugram"')
-    arg_parser.add_argument("--court-complex", required=True,
-                            help='complex code (e.g. 1140025, as stored for the lawyer) or name (e.g. "Judicial Complex, Sohna")')
+    arg_parser.add_argument("--court-complex", required=True, type=parse_complex, action="append",
+                            metavar="CODE_OR_NAME", dest="court_complexes",
+                            help='complex code (e.g. 1140025) or name (e.g. "Judicial Complex, Sohna"); repeat the '
+                                 'option for several complexes, searched in order in one browser session')
     arg_parser.add_argument("--bar", required=True, type=parse_bar_number,
                             help="bar registration number, e.g. PH/2624/2024")
     arg_parser.add_argument("--skip-details", type=parse_cnr_list, default=frozenset(), metavar="CNR,CNR,...",
@@ -51,6 +62,11 @@ def parse_args(argv=None):
     return arg_parser.parse_args(argv)
 
 
+def unique(items):
+    """Order kept, duplicates removed: the same complex is never searched twice."""
+    return list(dict.fromkeys(items))
+
+
 def main(argv=None):
     args = parse_args(argv)
     bar_state, bar_code, bar_year = args.bar
@@ -58,7 +74,7 @@ def main(argv=None):
     try:
         with open_browser() as driver:
             cases = scrape_by_bar_code(
-                driver, args.state, args.district, args.court_complex, bar_state, bar_code, bar_year,
+                driver, args.state, args.district, unique(args.court_complexes), bar_state, bar_code, bar_year,
                 skip_details=args.skip_details,
             )
     except ScrapeError as e:

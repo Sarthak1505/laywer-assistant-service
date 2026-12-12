@@ -5,7 +5,8 @@ from contextlib import nullcontext
 import pytest
 
 import main as main_module
-from errors import BlockedError, InvalidInputError, LayoutChangedError, SiteUnavailableError
+from errors import (BlockedError, CaptchaNotSolvedError, InvalidInputError, LayoutChangedError,
+                    SiteUnavailableError)
 from main import main, parse_args, parse_bar_number, parse_cnr_list
 
 
@@ -31,7 +32,7 @@ def test_parse_args_reads_all_options():
         "--bar", "PH/2624/2024",
     ])
     assert args.state == "Haryana"
-    assert args.court_complex == "Judicial Complex, Sohna"   # --court-complex -> court_complex
+    assert args.court_complexes == ["Judicial Complex, Sohna"]   # one item: the comma is part of the name
     assert args.bar == ("PH", "2624", "2024")
     assert args.pretty is False
 
@@ -81,6 +82,7 @@ def run_main_with_failure(monkeypatch, error):
     (SiteUnavailableError("timeout"), 3),
     (BlockedError("block page"), 4),
     (LayoutChangedError("missing #advname-tabMenu"), 5),
+    (CaptchaNotSolvedError("no CAPTCHA was entered"), 6),
     (RuntimeError("bug"), 1),
 ])
 def test_main_returns_the_failure_exit_code(monkeypatch, capsys, error, code):
@@ -97,3 +99,25 @@ def test_main_prints_json_on_success(monkeypatch, capsys):
     assert main(BASE_ARGS) == 0
     out, _ = capsys.readouterr()
     assert out.strip() == '[{"cnr": "HRGRA00004132026", "detailsFetched": true}]'
+
+
+# ---------- several court complexes ----------
+
+def test_court_complex_can_be_repeated_and_keeps_names_with_commas():
+    args = parse_args(["--state", "Haryana", "--district", "Gurugram", "--bar", "PH/2624/2024",
+                       "--court-complex", "1140024", "--court-complex", "Judicial Complex, Sohna"])
+    assert args.court_complexes == ["1140024", "Judicial Complex, Sohna"]
+
+
+def test_main_passes_every_complex_once_in_order(monkeypatch, capsys):
+    seen = {}
+
+    def fake_scrape(driver, state, district, complexes, *args, **kwargs):
+        seen["complexes"] = complexes
+        return []
+    monkeypatch.setattr(main_module, "open_browser", lambda: nullcontext("fake-driver"))
+    monkeypatch.setattr(main_module, "scrape_by_bar_code", fake_scrape)
+
+    assert main(["--state", "Haryana", "--district", "Gurugram", "--bar", "PH/2624/2024",
+                 "--court-complex", "1140024", "--court-complex", "1140025", "--court-complex", "1140024"]) == 0
+    assert seen["complexes"] == ["1140024", "1140025"]     # duplicate dropped, order kept

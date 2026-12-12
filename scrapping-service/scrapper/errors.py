@@ -7,6 +7,7 @@
     3  eCourts down or too slow (SiteUnavailableError)  -> retry later with backoff
     4  our IP is blocked        (BlockedError)          -> pause ALL scraping for hours
     5  page layout changed      (LayoutChangedError)    -> don't retry; fix the scraper
+    6  CAPTCHA not solved       (CaptchaNotSolvedError) -> nobody typed it in time; ask the operator, retry
 """
 from selenium.common.exceptions import NoSuchElementException, TimeoutException, WebDriverException
 
@@ -37,6 +38,11 @@ class BlockedError(ScrapeError):
 class LayoutChangedError(ScrapeError):
     exit_code = 5
     kind = "page layout changed"
+
+
+class CaptchaNotSolvedError(ScrapeError):
+    exit_code = 6
+    kind = "CAPTCHA not solved in time"
 
 
 def classify_failure(error, page_source):

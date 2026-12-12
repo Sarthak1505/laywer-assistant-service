@@ -1,12 +1,18 @@
+"""Drives the eCourts Case Status page: open it once, then search one court complex after
+another in the same session, the way a person checks several courts in one visit."""
 import sys
 
+from selenium.common.exceptions import TimeoutException
 from selenium.webdriver.common.by import By
 from selenium.webdriver.support import expected_conditions as EC
 from selenium.webdriver.support.select import Select
 from selenium.webdriver.support.wait import WebDriverWait
 
 import config
-from errors import InvalidInputError
+from errors import CaptchaNotSolvedError, InvalidInputError
+
+RESULTS_BOX_ID = "res_adv_name"
+CAPTCHA_INPUT_ID = "adv_captcha_code"
 
 
 def _wait_for_options(wait, select_id):
@@ -35,48 +41,87 @@ def find_complex_option(options, wanted):
     return None
 
 
-def _choose_court_complex(driver, court_complex):
-    select = Select(driver.find_element(By.ID, "court_complex_code"))
-    options = [(o.get_attribute("value") or "", o.get_attribute("textContent") or "") for o in select.options]
-
-    value = find_complex_option(options, court_complex)
-    if value is None:
+def resolve_complexes(options, wanted_list):
+    """Maps every requested complex (code or name) to its dropdown option value, in order.
+    Raises InvalidInputError naming ALL unknown ones, so a typo fails before any CAPTCHA."""
+    resolved, missing = [], []
+    for wanted in wanted_list:
+        value = find_complex_option(options, wanted)
+        if value:
+            resolved.append(value)
+        else:
+            missing.append(wanted)
+    if missing:
         available = ", ".join(f"{complex_code_of(v)} = {t.strip()}" for v, t in options if v)
-        raise InvalidInputError(f"No court complex {court_complex!r} in this district. Available: {available}")
-    select.select_by_value(value)
+        raise InvalidInputError(f"No court complex {', '.join(repr(m) for m in missing)} in this district. "
+                                f"Available: {available}")
+    return resolved
 
 
-def search_by_bar_code(driver, state, district, court_complex, bar_state, bar_code, bar_year):
-    """Fills the Advocate > Bar Code search and returns the results box element.
-    court_complex can be the complex code ('1140025') or its name ('Judicial Complex, Sohna')."""
+def _complex_options(driver):
+    select = Select(driver.find_element(By.ID, "court_complex_code"))
+    return [(o.get_attribute("value") or "", o.get_attribute("textContent") or "") for o in select.options]
+
+
+def open_search_page(driver, state, district, court_complexes):
+    """Loads the page ONCE, selects state and district, and checks the requested complexes.
+    Returns their dropdown option values (e.g. '1140025@6,7@N'), in the order given."""
     wait = WebDriverWait(driver, config.WAIT_TIMEOUT_SEC)
     driver.get(config.CASE_STATUS_URL)
 
-    # 1. State -> District -> Court complex (each one loads the next)
+    # State -> District (each one loads the next dropdown)
     _wait_for_options(wait, "sess_state_code")
     _choose(driver, "sess_state_code", state)
-
     _wait_for_options(wait, "sess_dist_code")
     _choose(driver, "sess_dist_code", district)
-
     _wait_for_options(wait, "court_complex_code")
-    _choose_court_complex(driver, court_complex)
 
-    # 2. Open the Advocate tab and pick "Bar Code"
+    return resolve_complexes(_complex_options(driver), court_complexes)
+
+
+def _type_into(driver, element_id, text):
+    field = driver.find_element(By.ID, element_id)
+    field.clear()               # the form may still hold the previous complex's values
+    field.send_keys(text)
+
+
+def search_complex(driver, complex_value, bar_state, bar_code, bar_year):
+    """Searches ONE complex on the already-open page and returns the results box element.
+
+    complex_value: the dropdown option value from open_search_page ('1140025@6,7@N').
+    The human types the CAPTCHA and clicks Go; nothing is read from the terminal.
+    """
+    wait = WebDriverWait(driver, config.WAIT_TIMEOUT_SEC)
+    code = complex_code_of(complex_value)
+
+    # 1. Pick the complex in the dropdown (no page reload)
+    Select(driver.find_element(By.ID, "court_complex_code")).select_by_value(complex_value)
+
+    # 2. Advocate tab -> Bar Code. Clicked every time: choosing a complex can reset the tabs.
     wait.until(EC.element_to_be_clickable((By.ID, "advname-tabMenu"))).click()
     wait.until(EC.element_to_be_clickable((By.ID, "radAdvtBarCode"))).click()
 
-    # 3. Type the bar number
-    driver.find_element(By.ID, "adv_bar_state").send_keys(bar_state)
-    driver.find_element(By.ID, "adv_bar_code").send_keys(bar_code)
-    driver.find_element(By.ID, "adv_bar_year").send_keys(bar_year)
+    # 3. The bar number (cleared first, so the previous search's text isn't appended to)
+    _type_into(driver, "adv_bar_state", bar_state)
+    _type_into(driver, "adv_bar_code", bar_code)
+    _type_into(driver, "adv_bar_year", bar_year)
 
-    # 4. CAPTCHA: typed by a human for now.
-    # The prompt goes to stderr: input("...") would print it to stdout and break the JSON output.
-    print("Type the CAPTCHA in the browser, then press Enter here...", file=sys.stderr, flush=True)
-    input()
+    # 4. Empty the results box and the old CAPTCHA. Otherwise the wait below would see the
+    #    PREVIOUS complex's results straight away and read them as this complex's.
+    driver.execute_script(
+        "for (const id of arguments) { const e = document.getElementById(id);"
+        " if (e) { if ('value' in e) e.value = ''; else e.innerHTML = ''; } }",
+        RESULTS_BOX_ID, CAPTCHA_INPUT_ID)
 
-    # 5. Click Go and wait until the results box has something in it
-    driver.find_element(By.CSS_SELECTOR, "button[onclick='submit_adv_name()']").click()
-    wait.until(lambda d: d.find_element(By.ID, "res_adv_name").text.strip() != "")
-    return driver.find_element(By.ID, "res_adv_name")
+    # 5. The human types the CAPTCHA and clicks Go. The prompt goes to stderr: stdout is JSON only.
+    print(f"[{code}] Type the CAPTCHA in the browser and click Go "
+          f"(waiting up to {config.CAPTCHA_WAIT_SEC // 60} min)...", file=sys.stderr, flush=True)
+    try:
+        WebDriverWait(driver, config.CAPTCHA_WAIT_SEC).until(
+            lambda d: d.find_element(By.ID, RESULTS_BOX_ID).get_attribute("textContent").strip() != ""
+        )
+    except TimeoutException as e:
+        # The page is fine; a human just didn't finish in time (not "eCourts unavailable")
+        raise CaptchaNotSolvedError(f"no CAPTCHA was entered for complex {code} "
+                                    f"within {config.CAPTCHA_WAIT_SEC // 60} minutes") from e
+    return driver.find_element(By.ID, RESULTS_BOX_ID)
