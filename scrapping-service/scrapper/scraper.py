@@ -1,5 +1,5 @@
-"""The whole flow for one lawyer: search once (1 CAPTCHA), then open every
-case's details in the same session (no extra CAPTCHA)."""
+"""The whole flow for one lawyer: search once (1 CAPTCHA), then open case details in the
+same session (no extra CAPTCHA)."""
 import random
 import sys
 import time
@@ -9,6 +9,7 @@ from selenium.webdriver.support import expected_conditions as EC
 from selenium.webdriver.support.wait import WebDriverWait
 
 import config
+from errors import classify_failure
 from normalizer import is_valid_cnr
 from parser import parse_case_detail, parse_results
 from search import search_by_bar_code
@@ -33,25 +34,60 @@ def _open_case_detail(driver, wait, cnr, view_js):
     return detail
 
 
-def scrape_by_bar_code(driver, state, district, court_complex, bar_state, bar_code, bar_year):
-    """Returns one dict per pending case: list data + detail data."""
+def _page_source(driver):
+    try:
+        return driver.page_source
+    except Exception:
+        return ""   # the browser itself may be gone; classify without the page
+
+
+def scrape_by_bar_code(driver, state, district, court_complex, bar_state, bar_code, bar_year, skip_details=frozenset()):
+    """Returns one dict per pending case found by the bar-code search.
+
+    skip_details: CNRs whose detail page should NOT be opened (cases the caller already has
+    and that can't have changed yet). They still appear in the output with their list data
+    and "detailsFetched": False, so the caller sees every CNR found. New CNRs always get details.
+
+    Any failure is raised as an errors.ScrapeError subclass with its own exit code.
+    """
+    try:
+        return _scrape(driver, state, district, court_complex, bar_state, bar_code, bar_year, skip_details)
+    except Exception as error:
+        # Classify NOW, while the browser still shows the page that failed
+        raise classify_failure(error, _page_source(driver)) from error
+
+
+def _scrape(driver, state, district, court_complex, bar_state, bar_code, bar_year, skip_details):
     results_box = search_by_bar_code(driver, state, district, court_complex, bar_state, bar_code, bar_year)
     cases = parse_results(results_box)
-    _log(f"Found {len(cases)} case(s)")
+    if not cases:
+        # No table: "no records found", an invalid CAPTCHA, or something else. Show what the site said.
+        site_says = " ".join(results_box.get_attribute("textContent").split())[:300]
+        _log(f"Found 0 cases. Site says: {site_says}")
+        return cases
+
+    to_open = [c for c in cases if c["cnr"] not in skip_details]
+    _log(f"Found {len(cases)} case(s); opening details for {len(to_open)}, "
+         f"skipping {len(cases) - len(to_open)} the caller asked to skip")
 
     wait = WebDriverWait(driver, config.WAIT_TIMEOUT_SEC)
     opened = 0
-    for i, case in enumerate(cases):
+    for case in cases:
         view_js = case.pop("viewJs")   # internal only, never part of the output
+        case["detailsFetched"] = False
+
+        if case["cnr"] in skip_details:
+            continue
         if not is_valid_cnr(case["cnr"]) or not view_js:
             # Without a CNR we can't tell when its details have loaded; keep the list data only
-            _log(f"Skipping details for row {i + 1}: no valid CNR in its View link")
+            _log("Skipping details for a row with no valid CNR in its View link")
             continue
 
         if opened > 0:
             time.sleep(random.uniform(*config.DETAIL_DELAY_SEC))   # be polite to eCourts
-        _log(f"Opening {case['cnr']} ({i + 1}/{len(cases)})...")
-        case.update(_open_case_detail(driver, wait, case["cnr"], view_js))
         opened += 1
+        _log(f"Opening {case['cnr']} ({opened}/{len(to_open)})...")
+        case.update(_open_case_detail(driver, wait, case["cnr"], view_js))
+        case["detailsFetched"] = True
 
     return cases
