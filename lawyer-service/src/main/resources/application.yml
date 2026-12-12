@@ -16,3 +16,26 @@ spring:
   flyway:
     enabled: true
     locations: classpath:db/migration
+
+app:
+  # Release 1.0 covers Gurugram district only. Onboarding searches every complex below
+  # and keeps the ones where the lawyer has cases. Later this list comes from a
+  # court_complexes table filled from eCourts.
+  coverage:
+    state: Haryana
+    district: Gurugram
+    court-complex-codes:
+      - "1140024"   # District Court, Gurugram
+      - "1140025"   # Judicial Complex, Sohna
+      - "1140026"   # Judicial Complex, Pataudi
+
+  # How lawyer-service runs the Python scraper. Relative paths are resolved from the
+  # directory the app is started in (lawyer-service/).
+  scraper:
+    python: ${SCRAPER_PYTHON:../scrapping-service/.venv/bin/python}
+    script-dir: ${SCRAPER_DIR:../scrapping-service/scrapper}
+    timeout: 20m      # per court complex, including the time a human takes for the CAPTCHA
+
+  admin:
+    # Callers send it as "Authorization: Bearer <token>" on /v1/admin requests. Empty = admin API disabled.
+    token: ${ADMIN_TOKEN:}
