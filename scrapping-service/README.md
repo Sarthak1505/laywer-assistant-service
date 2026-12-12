@@ -25,9 +25,9 @@ cd scrapper
 ../.venv/bin/python main.py --state Haryana --district Gurugram --court-complex "Judicial Complex, Sohna" --bar PH/2624/2024 --pretty
 ```
 
-A Chrome window opens; type the CAPTCHA in it, then press Enter in the terminal.
+A Chrome window opens; type the CAPTCHA in it and click **Go** in the browser (you have 5 minutes). Nothing is typed in the terminal, so the same works when `lawyer-service` starts the scraper.
 
-`--court-complex` takes either the complex's name or its code (`--court-complex 1140025`), which is what `lawyer-service` stores in `Lawyer.courtComplexCodes`. An unknown value fails with the list of complexes available in that district.
+`--court-complex` takes a complex's code (`1140025`, what `lawyer-service` stores) or its name, and can be **repeated** to search several complexes in one browser session: `--court-complex 1140024 --court-complex 1140025`. The page is loaded once; only the complex dropdown changes between searches, with a 20–40 s pause in between (one CAPTCHA per complex). Every requested complex is checked before the first CAPTCHA; an unknown one fails with the list of complexes available in that district. Each case in the output carries `courtComplexCode`.
 
 | Stream | Content |
 |---|---|
@@ -43,6 +43,7 @@ A Chrome window opens; type the CAPTCHA in it, then press Enter in the terminal.
 | `3` | eCourts down or too slow | retry later with growing gaps |
 | `4` | blocked by eCourts (its "Search Page not Found here" page) | pause **all** scraping from this IP for hours |
 | `5` | page layout changed (an element the scraper relies on is missing) | don't retry; update the scraper |
+| `6` | CAPTCHA not solved in time (nobody typed it and clicked Go within 5 minutes) | ask the operator; retry when someone is there |
 
 On any non-zero exit, stdout is empty, so the caller never parses half a result.
 

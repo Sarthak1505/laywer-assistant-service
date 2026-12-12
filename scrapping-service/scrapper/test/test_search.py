@@ -2,7 +2,8 @@
 are copied from the real Gurugram dropdown."""
 import pytest
 
-from search import complex_code_of, find_complex_option
+from errors import InvalidInputError
+from search import complex_code_of, find_complex_option, resolve_complexes
 
 GURUGRAM_OPTIONS = [
     ("", "Select court complex"),
@@ -45,3 +46,17 @@ def test_find_complex_option_never_picks_the_placeholder():
 
 def test_find_complex_option_unknown():
     assert find_complex_option(GURUGRAM_OPTIONS, "9999999") is None
+
+
+# ---------- resolving several complexes up front ----------
+
+def test_resolve_complexes_by_code_and_name_in_order():
+    assert resolve_complexes(GURUGRAM_OPTIONS, ["1140026", "Judicial Complex, Sohna"]) == ["1140026@4,5@N", "1140025@6,7@N"]
+
+
+def test_resolve_complexes_names_every_unknown_one():
+    with pytest.raises(InvalidInputError) as error:
+        resolve_complexes(GURUGRAM_OPTIONS, ["1140025", "9999999", "Old Court"])
+    message = str(error.value)
+    assert "'9999999'" in message and "'Old Court'" in message
+    assert "1140024 = District Court, Gurugram" in message     # lists what is available

@@ -1,14 +1,19 @@
-"""Tests for scrape_by_bar_code's flow with the browser parts replaced by fakes:
-which detail pages get opened, and how failures are classified."""
+"""Tests for scrape_by_bar_code's flow with the browser parts replaced by fakes: one page
+load, several complexes in one session, which detail pages get opened, and how failures
+are classified."""
 import pytest
 from selenium.common.exceptions import TimeoutException
 
 import scraper
-from errors import BlockedError, SiteUnavailableError
+from errors import BlockedError, InvalidInputError, SiteUnavailableError
 
 CNR_1 = "HRGRA00004132026"
 CNR_2 = "HRGRA00005482025"
 CNR_3 = "HRGRA10015552025"
+CNR_DISTRICT = "HRGR020025732025"
+
+SOHNA = "1140025@6,7@N"
+DISTRICT_COURT = "1140024@1,2,3@N"
 
 
 class FakeDriver:
@@ -16,6 +21,9 @@ class FakeDriver:
 
 
 class FakeResultsBox:
+    def __init__(self, complex_value):
+        self.complex_value = complex_value
+
     def get_attribute(self, name):
         return "  No records found  "
 
@@ -25,37 +33,82 @@ def list_row(cnr):
 
 
 @pytest.fixture
-def opened(monkeypatch):
-    """Fakes search, list parsing and detail pages; records which CNRs were opened."""
-    opened_cnrs = []
-    monkeypatch.setattr(scraper, "search_by_bar_code", lambda *args: FakeResultsBox())
-    monkeypatch.setattr(scraper, "parse_results", lambda box: [list_row(CNR_1), list_row(CNR_2), list_row(CNR_3)])
-    monkeypatch.setattr(scraper, "WebDriverWait", lambda driver, timeout: None)
-    monkeypatch.setattr(scraper.time, "sleep", lambda seconds: None)   # don't really wait 3-6 s
+def fake_site(monkeypatch):
+    """Fakes the page, the per-complex search, list parsing and detail pages.
+    Records what happened so tests can check the order of events."""
+    events = []
+    rows_by_complex = {
+        SOHNA: [CNR_1, CNR_2, CNR_3],
+        DISTRICT_COURT: [CNR_DISTRICT],
+    }
 
-    def fake_open(driver, wait, cnr, view_js):
-        opened_cnrs.append(cnr)
+    def open_page(driver, state, district, complexes):
+        events.append(("open page", tuple(complexes)))
+        lookup = {"1140025": SOHNA, "1140024": DISTRICT_COURT}
+        return [lookup[c] for c in complexes]
+
+    def search(driver, complex_value, bar_state, bar_code, bar_year):
+        events.append(("search", complex_value))
+        return FakeResultsBox(complex_value)
+
+    def parse(box):
+        return [list_row(cnr) for cnr in rows_by_complex[box.complex_value]]
+
+    def open_detail(driver, wait, cnr, view_js):
+        events.append(("detail", cnr))
         return {"nextHearingDate": "2026-12-04"}
 
-    monkeypatch.setattr(scraper, "_open_case_detail", fake_open)
-    return opened_cnrs
+    monkeypatch.setattr(scraper, "open_search_page", open_page)
+    monkeypatch.setattr(scraper, "search_complex", search)
+    monkeypatch.setattr(scraper, "parse_results", parse)
+    monkeypatch.setattr(scraper, "_open_case_detail", open_detail)
+    monkeypatch.setattr(scraper, "WebDriverWait", lambda driver, timeout: None)
+    monkeypatch.setattr(scraper.time, "sleep", lambda seconds: events.append(("pause", seconds)))
+    return events
 
 
-def scrape(skip=frozenset()):
-    return scraper.scrape_by_bar_code(FakeDriver(), "Haryana", "Gurugram", "1140025", "PH", "2624", "2024",
+def scrape(complexes=("1140025",), skip=frozenset()):
+    return scraper.scrape_by_bar_code(FakeDriver(), "Haryana", "Gurugram", list(complexes), "PH", "2624", "2024",
                                       skip_details=skip)
 
 
-def test_opens_every_case_by_default(opened):
+def opened(events):
+    return [e[1] for e in events if e[0] == "detail"]
+
+
+def test_opens_every_case_by_default(fake_site):
     cases = scrape()
-    assert opened == [CNR_1, CNR_2, CNR_3]
+    assert opened(fake_site) == [CNR_1, CNR_2, CNR_3]
     assert all(c["detailsFetched"] for c in cases)
+    assert all(c["courtComplexCode"] == "1140025" for c in cases)
     assert all("viewJs" not in c for c in cases)
 
 
-def test_skipped_cases_are_listed_but_not_opened(opened):
+def test_several_complexes_share_one_page_load(fake_site):
+    cases = scrape(complexes=("1140024", "1140025"))
+
+    kinds = [e[0] for e in fake_site]
+    assert kinds.count("open page") == 1                     # the page is loaded once
+    searches = [e[1] for e in fake_site if e[0] == "search"]
+    assert searches == [DISTRICT_COURT, SOHNA]               # in the order given
+    assert {c["cnr"]: c["courtComplexCode"] for c in cases} == {
+        CNR_DISTRICT: "1140024", CNR_1: "1140025", CNR_2: "1140025", CNR_3: "1140025"}
+
+
+def test_pauses_between_complexes_but_not_before_the_first(fake_site):
+    scrape(complexes=("1140024", "1140025"))
+    kinds = [e[0] for e in fake_site]
+    first_search = kinds.index("search")
+    second_search = len(kinds) - 1 - kinds[::-1].index("search")
+    assert "pause" not in kinds[:first_search]
+    pauses_between = [e for e in fake_site[first_search:second_search] if e[0] == "pause"]
+    complex_pauses = [p for p in pauses_between if p[1] >= 20]   # detail pauses are 3-6 s
+    assert len(complex_pauses) == 1
+
+
+def test_skipped_cases_are_listed_but_not_opened(fake_site):
     cases = scrape(skip=frozenset({CNR_2}))
-    assert opened == [CNR_1, CNR_3]
+    assert opened(fake_site) == [CNR_1, CNR_3]
     by_cnr = {c["cnr"]: c for c in cases}
     assert set(by_cnr) == {CNR_1, CNR_2, CNR_3}           # the caller still sees every CNR
     assert by_cnr[CNR_2]["detailsFetched"] is False
@@ -63,30 +116,46 @@ def test_skipped_cases_are_listed_but_not_opened(opened):
     assert by_cnr[CNR_1]["detailsFetched"] is True
 
 
-def test_skipping_everything_opens_nothing(opened):
+def test_skipping_everything_opens_nothing(fake_site):
     cases = scrape(skip=frozenset({CNR_1, CNR_2, CNR_3}))
-    assert opened == []
+    assert opened(fake_site) == []
     assert len(cases) == 3
 
 
-def test_no_results_returns_empty_list(monkeypatch, opened):
+def test_no_results_returns_empty_list(monkeypatch, fake_site):
     monkeypatch.setattr(scraper, "parse_results", lambda box: [])
     assert scrape() == []
 
 
-def test_timeout_is_classified_as_site_unavailable(monkeypatch):
+def test_unknown_complex_fails_before_any_search(monkeypatch, fake_site):
+    def open_page(driver, state, district, complexes):
+        raise InvalidInputError("No court complex '9999999' in this district")
+    monkeypatch.setattr(scraper, "open_search_page", open_page)
+
+    with pytest.raises(InvalidInputError):
+        scrape(complexes=("1140025", "9999999"))
+    assert not [e for e in fake_site if e[0] == "search"]   # no CAPTCHA spent
+
+
+def test_timeout_is_classified_as_site_unavailable(monkeypatch, fake_site):
     def slow_search(*args):
-        raise TimeoutException("waiting for sess_state_code")
-    monkeypatch.setattr(scraper, "search_by_bar_code", slow_search)
+        raise TimeoutException("waiting for advname-tabMenu")
+    monkeypatch.setattr(scraper, "search_complex", slow_search)
     with pytest.raises(SiteUnavailableError):
         scrape()
 
 
-def test_block_page_is_classified_as_blocked(monkeypatch):
-    def blocked_search(*args):
-        raise TimeoutException("waiting for sess_state_code")
-    monkeypatch.setattr(scraper, "search_by_bar_code", blocked_search)
+def test_block_page_on_the_second_complex_is_classified_as_blocked(monkeypatch, fake_site):
     driver = FakeDriver()
-    driver.page_source = "Welcome User Search Page not Found here"
+    calls = []
+
+    def search(driver_, complex_value, *args):
+        calls.append(complex_value)
+        if len(calls) == 2:
+            driver.page_source = "Welcome User Search Page not Found here"
+            raise TimeoutException("waiting for advname-tabMenu")
+        return FakeResultsBox(complex_value)
+    monkeypatch.setattr(scraper, "search_complex", search)
+
     with pytest.raises(BlockedError):
-        scraper.scrape_by_bar_code(driver, "Haryana", "Gurugram", "1140025", "PH", "2624", "2024")
+        scraper.scrape_by_bar_code(driver, "Haryana", "Gurugram", ["1140024", "1140025"], "PH", "2624", "2024")

@@ -57,3 +57,10 @@ def test_already_classified_error_is_kept():
 
 def test_unreadable_page_source():
     assert isinstance(classify_failure(TimeoutException(), None), SiteUnavailableError)
+
+
+def test_captcha_not_solved_keeps_its_exit_code():
+    from errors import CaptchaNotSolvedError
+    original = CaptchaNotSolvedError("no CAPTCHA was entered within 5 minutes")
+    assert classify_failure(original, NORMAL_PAGE) is original
+    assert original.exit_code == 6
