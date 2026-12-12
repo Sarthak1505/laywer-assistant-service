@@ -1,0 +1,132 @@
+package org.example.service.onboarding;
+
+import org.example.config.AppProperties;
+import org.example.domain.entity.Lawyer;
+import org.example.domain.entity.LawyerCase;
+import org.example.domain.entity.LegalCase;
+import org.example.domain.repository.LawyerCaseRepository;
+import org.example.domain.repository.LawyerRepository;
+import org.example.domain.repository.LegalCaseRepository;
+import org.example.service.onboarding.OnboardingResult.CaseSummary;
+import org.example.service.scraper.ScrapedCase;
+import org.example.service.scraper.ScraperClient;
+import org.example.util.ValidationUtil;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
+
+import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+
+/**
+ * F01: onboard a lawyer by bar number. Used today by POST /v1/admin/lawyers; later by the
+ * WhatsApp bot after its onboarding conversation.
+ */
+@Service
+public class OnboardingService {
+
+    private static final Logger LOGGER = LoggerFactory.getLogger(OnboardingService.class);
+
+    private final LawyerRepository lawyerRepository;
+    private final LegalCaseRepository legalCaseRepository;
+    private final LawyerCaseRepository lawyerCaseRepository;
+    private final ScraperClient scraper;
+    private final CaseMapper caseMapper;
+    private final AppProperties.Coverage coverage;
+    private final TransactionTemplate transactions;
+
+    public OnboardingService(LawyerRepository lawyerRepository, LegalCaseRepository legalCaseRepository, LawyerCaseRepository lawyerCaseRepository,
+                             ScraperClient scraper, CaseMapper caseMapper, AppProperties properties,
+                             PlatformTransactionManager transactionManager) {
+        this.lawyerRepository = lawyerRepository;
+        this.legalCaseRepository = legalCaseRepository;
+        this.lawyerCaseRepository = lawyerCaseRepository;
+        this.scraper = scraper;
+        this.caseMapper = caseMapper;
+        this.coverage = properties.coverage();
+        this.transactions = new TransactionTemplate(transactionManager);
+    }
+
+    public OnboardingResult onboard(OnboardingRequest request) {
+        String barNumber = request.barNumber().trim().toUpperCase(Locale.ROOT);
+        if (lawyerRepository.existsByBarNumber(barNumber)) {
+            throw new DuplicateLawyerException(barNumber);   // checked before spending any CAPTCHA
+        }
+        List<String> complexes = request.courtComplexCodes() == null || request.courtComplexCodes().isEmpty()
+                ? coverage.courtComplexCodes()
+                : request.courtComplexCodes();
+
+        // 1. Scrape first, with NO database transaction open: this takes minutes (one CAPTCHA per
+        //    complex, all in one browser session). If any complex fails, nothing at all is saved.
+        List<ScrapedCase> scraped = scraper.scrapeByBarNumber(coverage.state(), coverage.district(), complexes, barNumber);
+
+        // Group by the complex each case was found in; complexes with no cases keep an empty list
+        Map<String, List<ScrapedCase>> casesByComplex = new LinkedHashMap<>();
+        complexes.forEach(code -> casesByComplex.put(code, new ArrayList<>()));
+        for (ScrapedCase scrapedCase : scraped) {
+            casesByComplex.computeIfAbsent(scrapedCase.courtComplexCode(), code -> new ArrayList<>()).add(scrapedCase);
+        }
+
+        // 2. Save everything in one short transaction: either the lawyer with all their cases, or nothing.
+        return transactions.execute(status -> save(request, barNumber, casesByComplex));
+    }
+
+    private OnboardingResult save(OnboardingRequest request, String barNumber,
+                                  Map<String, List<ScrapedCase>> casesByComplex) {
+        LocalDateTime now = LocalDateTime.now();
+
+        // Keep only the complexes where the lawyer actually has cases; if none, keep all that
+        // were searched, so the weekly discovery still looks there.
+        List<String> complexesWithCases = casesByComplex.entrySet().stream()
+                .filter(entry -> !entry.getValue().isEmpty())
+                .map(Map.Entry::getKey)
+                .toList();
+        Lawyer lawyer = lawyerRepository.save(Lawyer.builder()
+                .name(request.name().trim())
+                .barNumber(barNumber)
+                .stateCode(coverage.state())
+                .district(coverage.district())
+                .courtComplexCodes(complexesWithCases.isEmpty() ? List.copyOf(casesByComplex.keySet()) : complexesWithCases)
+                .whatsappNumber(request.whatsappNumber().trim())
+                .onboardedAt(now)
+                .lastRefreshedAt(now)
+                .updatedAt(now)
+                .build());
+
+        // One entry per CNR (a CNR belongs to one court, but never store it twice)
+        Map<String, ScrapedCase> byCnr = new LinkedHashMap<>();
+        casesByComplex.values().forEach(list -> list.forEach(scraped -> {
+            if (ValidationUtil.isValidCnr(scraped.cnr())) {
+                byCnr.putIfAbsent(scraped.cnr(), scraped);
+            } else {
+                LOGGER.warn("Skipping a case without a valid CNR: {} {}/{}", scraped.caseType(), scraped.caseNumber(), scraped.caseYear());
+            }
+        }));
+
+        List<CaseSummary> summaries = new ArrayList<>();
+        for (ScrapedCase scraped : byCnr.values()) {
+            // A case is stored once: if another lawyer on the same case was onboarded first, reuse it
+            LegalCase legalCase = legalCaseRepository.findByCnr(scraped.cnr()).orElseGet(LegalCase::new);
+            caseMapper.mapScrapedCaseToLegalCase(scraped, legalCase, now);
+            legalCase = legalCaseRepository.save(legalCase);
+
+            if (!lawyerCaseRepository.existsByLawyerIdAndLegalCaseId(lawyer.getId(), legalCase.getId())) {
+                lawyerCaseRepository.save(LawyerCase.builder().lawyer(lawyer).legalCase(legalCase).addedAt(now).build());
+            }
+            summaries.add(new CaseSummary(legalCase.getCnr(), legalCase.getCaseTitle(),
+                    legalCase.getNextHearingDate(), legalCase.getCourtName()));
+        }
+
+        lawyer.setTotalCasesTracked(summaries.size());   // saved at commit: the entity is managed
+        LOGGER.info("Onboarded {} ({}): {} case(s) in complexes {}",
+                lawyer.getName(), barNumber, summaries.size(), lawyer.getCourtComplexCodes());
+        return new OnboardingResult(lawyer.getId(), lawyer.getName(), barNumber,
+                lawyer.getCourtComplexCodes(), summaries.size(), summaries);
+    }
+}
