@@ -36,6 +36,7 @@ public class CaseMapper {
     public void mapScrapedCaseToLegalCase(ScrapedCase scraped, LegalCase legalCase, LocalDateTime now) {
         legalCase.setCnr(scraped.cnr());
         legalCase.setCourtCode(scraped.courtCode());
+        if (scraped.courtComplexCode() != null) legalCase.setCourtComplexCode(scraped.courtComplexCode());
         legalCase.setCaseType(scraped.caseType());
         legalCase.setCaseNumber(scraped.caseNumber());
         legalCase.setCaseYear(scraped.caseYear());

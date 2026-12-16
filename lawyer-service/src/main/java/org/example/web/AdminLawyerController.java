@@ -1,7 +1,6 @@
 package org.example.web;
 
 import jakarta.validation.Valid;
-import org.example.constants.ApiPaths;
 import org.example.constants.SecurityConstants;
 import org.example.service.onboarding.OnboardingRequest;
 import org.example.service.onboarding.OnboardingResult;
@@ -24,7 +23,7 @@ import java.net.URI;
  * which includes a human typing one CAPTCHA per court complex in the browser window that opens.
  */
 @RestController
-@RequestMapping(ApiPaths.ADMIN_LAWYERS)
+@RequestMapping("/v1/admin")
 @PreAuthorize(SecurityConstants.HAS_ROLE_ADMIN)   // second check, next to the code; the first is the URL rule in SecurityConfig
 public class AdminLawyerController {
 
@@ -34,9 +33,9 @@ public class AdminLawyerController {
         this.onboarding = onboarding;
     }
 
-    @PostMapping
+    @PostMapping("/lawyers")
     public ResponseEntity<OnboardingResult> onboard(@Valid @RequestBody OnboardingRequest request) {
         OnboardingResult result = onboarding.onboard(request);
-        return ResponseEntity.created(URI.create(ApiPaths.ADMIN_LAWYERS + "/" + result.lawyerId())).body(result);
+        return ResponseEntity.created(URI.create("/v1/admin/lawyers/" + result.lawyerId())).body(result);
     }
 }

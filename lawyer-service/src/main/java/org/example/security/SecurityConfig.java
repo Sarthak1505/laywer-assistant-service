@@ -1,7 +1,6 @@
 package org.example.security;
 
 import org.example.config.AppProperties;
-import org.example.constants.ApiPaths;
 import org.example.constants.SecurityConstants;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -44,8 +43,11 @@ public class SecurityConfig {
                 .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .addFilterBefore(adminTokenFilter, AnonymousAuthenticationFilter.class)
                 .authorizeHttpRequests(rules -> rules
-                        .requestMatchers(ApiPaths.ERROR).permitAll()
-                        .requestMatchers(ApiPaths.ADMIN + "/**").hasRole(SecurityConstants.ADMIN)
+                        // Spring's error page must stay reachable so error responses can be rendered
+                        .requestMatchers("/error").permitAll()
+                        // Every admin endpoint lives under /v1/admin. A new controller outside it is denied
+                        // below, and AdminLawyerOnboardingIT.pathsWithoutARuleAreDenied checks that.
+                        .requestMatchers("/v1/admin/**").hasRole(SecurityConstants.ADMIN)
                         .anyRequest().denyAll())
                 .exceptionHandling(errors -> errors.authenticationEntryPoint(problem(adminTokenFilter)))
                 .build();

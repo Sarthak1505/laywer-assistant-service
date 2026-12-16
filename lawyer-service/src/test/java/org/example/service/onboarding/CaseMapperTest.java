@@ -21,7 +21,7 @@ class CaseMapperTest {
 
     /** A real case as printed by the scraper (main.py) on 28 Nov 2026. */
     static final String CASE_1_JSON = """
-            {"cnr": "HRGRA00004132026", "courtCode": "HRGRA0", "caseType": "CS", "caseNumber": "321",
+            {"cnr": "HRGRA00004132026", "courtComplexCode": "1140025", "courtCode": "HRGRA0", "caseType": "CS", "caseNumber": "321",
              "caseYear": "2026", "petitioners": ["GYAN PRAKASH KAUSHIK"], "respondents": ["SNEHLATA KAUSHIK"],
              "advocate": "Yashdeep Sharma", "courtName": "Civil Judge Senior Division, Taluka Court, Sohna",
              "courtNumber": "2", "judgeName": "Civil Judge (Junior Division)", "filingDate": "2026-07-17",
@@ -50,6 +50,7 @@ class CaseMapperTest {
         assertThat(target.getCaseTitle()).isEqualTo("GYAN PRAKASH KAUSHIK vs SNEHLATA KAUSHIK");
         assertThat(target.getCaseYear()).isEqualTo("2026");
         assertThat(target.getCourtCode()).isEqualTo("HRGRA0");
+        assertThat(target.getCourtComplexCode()).isEqualTo("1140025");   // the evening refresh searches by it
         assertThat(target.getCourtNumber()).isEqualTo("2");
         assertThat(target.getNextHearingDate()).isEqualTo(LocalDate.of(2026, 12, 4));
         assertThat(target.getPreviousHearingDate()).isEqualTo(LocalDate.of(2026, 11, 27));
