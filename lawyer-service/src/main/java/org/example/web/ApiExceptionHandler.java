@@ -1,6 +1,7 @@
 package org.example.web;
 
 import org.example.service.onboarding.DuplicateLawyerException;
+import org.example.service.refresh.LawyerNotFoundException;
 import org.example.service.scraper.ScrapeFailedException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -18,6 +19,11 @@ import org.springframework.web.bind.annotation.RestControllerAdvice;
 public class ApiExceptionHandler {
 
     private static final Logger log = LoggerFactory.getLogger(ApiExceptionHandler.class);
+
+    @ExceptionHandler(LawyerNotFoundException.class)
+    ProblemDetail notFound(LawyerNotFoundException e) {
+        return ProblemDetail.forStatusAndDetail(HttpStatus.NOT_FOUND, e.getMessage());
+    }
 
     @ExceptionHandler(DuplicateLawyerException.class)
     ProblemDetail duplicate(DuplicateLawyerException e) {

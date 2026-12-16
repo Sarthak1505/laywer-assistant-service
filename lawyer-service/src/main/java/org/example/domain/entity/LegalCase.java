@@ -45,6 +45,9 @@ public class LegalCase {
     private String caseStage;
     @Column(name = "court_code")
     private String courtCode;
+    // "1140025" (Judicial Complex, Sohna): the evening refresh searches only complexes with due cases
+    @Column(name = "court_complex_code")
+    private String courtComplexCode;
     @Column(name = "court_name")
     private String courtName;
     @Column(name = "court_number")
