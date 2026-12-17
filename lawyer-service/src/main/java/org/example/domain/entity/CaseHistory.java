@@ -3,7 +3,7 @@ package org.example.domain.entity;
 import jakarta.persistence.*;
 import lombok.*;
 
-import java.time.LocalDateTime;
+import java.time.Instant;
 import java.util.UUID;
 
 @Entity
@@ -33,6 +33,6 @@ public class CaseHistory {
     @Builder.Default
     private String changeSource = "SCRAPER";
     @Column(name = "detected_at")
-    private LocalDateTime detectedAt;
+    private Instant detectedAt;
 
 }

@@ -17,7 +17,8 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
-import java.time.LocalDateTime;
+import java.time.Clock;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -40,10 +41,11 @@ public class OnboardingService {
     private final CaseMapper caseMapper;
     private final AppProperties.Coverage coverage;
     private final TransactionTemplate transactions;
+    private final Clock clock;
 
     public OnboardingService(LawyerRepository lawyerRepository, LegalCaseRepository legalCaseRepository, LawyerCaseRepository lawyerCaseRepository,
                              ScraperClient scraper, CaseMapper caseMapper, AppProperties properties,
-                             PlatformTransactionManager transactionManager) {
+                             PlatformTransactionManager transactionManager, Clock clock) {
         this.lawyerRepository = lawyerRepository;
         this.legalCaseRepository = legalCaseRepository;
         this.lawyerCaseRepository = lawyerCaseRepository;
@@ -51,6 +53,7 @@ public class OnboardingService {
         this.caseMapper = caseMapper;
         this.coverage = properties.coverage();
         this.transactions = new TransactionTemplate(transactionManager);
+        this.clock = clock;
     }
 
     public OnboardingResult onboard(OnboardingRequest request) {
@@ -79,7 +82,7 @@ public class OnboardingService {
 
     private OnboardingResult save(OnboardingRequest request, String barNumber,
                                   Map<String, List<ScrapedCase>> casesByComplex) {
-        LocalDateTime now = LocalDateTime.now();
+        Instant now = Instant.now(clock);   // an exact moment, stored in UTC; the same on any server
 
         // Keep only the complexes where the lawyer actually has cases; if none, keep all that
         // were searched, so the weekly discovery still looks there.

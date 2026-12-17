@@ -8,7 +8,7 @@ import lombok.NoArgsConstructor;
 import lombok.Setter;
 import org.example.domain.entity.enums.CaseSide;
 
-import java.time.LocalDateTime;
+import java.time.Instant;
 import java.util.UUID;
 
 /**
@@ -46,7 +46,7 @@ public class LawyerCase {
     private Boolean tracked = true;
     // notifications go to each lawyer separately
     @Column(name = "last_notified_at")
-    private LocalDateTime lastNotifiedAt;
+    private Instant lastNotifiedAt;
     @Column(name = "added_at")
-    private LocalDateTime addedAt;
+    private Instant addedAt;
 }

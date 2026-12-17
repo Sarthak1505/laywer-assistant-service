@@ -18,7 +18,10 @@ import org.mockito.ArgumentCaptor;
 import org.springframework.http.converter.json.Jackson2ObjectMapperBuilder;
 import org.springframework.transaction.PlatformTransactionManager;
 
+import java.time.Clock;
 import java.time.Duration;
+import java.time.Instant;
+import java.time.ZoneOffset;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
@@ -40,6 +43,9 @@ class OnboardingServiceTest {
             new AppProperties.Scraper("python", ".", Duration.ofMinutes(1)),
             new AppProperties.Admin("token"));
 
+    /** 12 Dec 2026, 19:30 IST: every timestamp onboarding writes comes from this clock. */
+    private static final Instant NOW = Instant.parse("2026-12-12T14:00:00Z");
+
     private final ObjectMapper objectMapper = Jackson2ObjectMapperBuilder.json().build();
     private final LawyerRepository lawyers = mock(LawyerRepository.class);
     private final LegalCaseRepository cases = mock(LegalCaseRepository.class);
@@ -59,7 +65,7 @@ class OnboardingServiceTest {
 
     private OnboardingService service(ScraperClient scraper) {
         return new OnboardingService(lawyers, cases, links, scraper, new CaseMapper(objectMapper), PROPERTIES,
-                mock(PlatformTransactionManager.class));
+                mock(PlatformTransactionManager.class), Clock.fixed(NOW, ZoneOffset.UTC));
     }
 
     private static ScrapedCase scraped(String cnr, String nextDate, String courtComplexCode) {
@@ -100,6 +106,21 @@ class OnboardingServiceTest {
                 .containsExactly("HRGRA00004132026", "HRGRA10015552025");
         verify(cases, times(2)).save(any(LegalCase.class));
         verify(links, times(2)).save(any(LawyerCase.class));
+    }
+
+    @Test
+    void everyTimestampComesFromTheClock() {
+        service(fakeScraper).onboard(request());
+
+        ArgumentCaptor<Lawyer> lawyer = ArgumentCaptor.forClass(Lawyer.class);
+        verify(lawyers).save(lawyer.capture());
+        assertThat(lawyer.getValue().getOnboardedAt()).isEqualTo(NOW);
+        ArgumentCaptor<LegalCase> legalCase = ArgumentCaptor.forClass(LegalCase.class);
+        verify(cases, times(2)).save(legalCase.capture());
+        assertThat(legalCase.getAllValues()).allSatisfy(c -> assertThat(c.getCreatedAt()).isEqualTo(NOW));
+        ArgumentCaptor<LawyerCase> link = ArgumentCaptor.forClass(LawyerCase.class);
+        verify(links, times(2)).save(link.capture());
+        assertThat(link.getAllValues()).allSatisfy(l -> assertThat(l.getAddedAt()).isEqualTo(NOW));
     }
 
     @Test

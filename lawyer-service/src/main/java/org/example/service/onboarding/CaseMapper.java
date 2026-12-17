@@ -8,7 +8,7 @@ import org.example.domain.entity.enums.CaseStatus;
 import org.example.service.scraper.ScrapedCase;
 import org.springframework.stereotype.Component;
 
-import java.time.LocalDateTime;
+import java.time.Instant;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -33,7 +33,7 @@ public class CaseMapper {
      * counts) only when the scraper actually opened the detail page: a list-only record must never
      * overwrite a stored next hearing date with null.
      */
-    public void mapScrapedCaseToLegalCase(ScrapedCase scraped, LegalCase legalCase, LocalDateTime now) {
+    public void mapScrapedCaseToLegalCase(ScrapedCase scraped, LegalCase legalCase, Instant now) {
         legalCase.setCnr(scraped.cnr());
         legalCase.setCourtCode(scraped.courtCode());
         if (scraped.courtComplexCode() != null) legalCase.setCourtComplexCode(scraped.courtComplexCode());

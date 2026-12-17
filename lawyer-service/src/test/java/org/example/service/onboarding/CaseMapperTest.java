@@ -8,7 +8,8 @@ import org.junit.jupiter.api.Test;
 import org.springframework.http.converter.json.Jackson2ObjectMapperBuilder;
 
 import java.time.LocalDate;
-import java.time.LocalDateTime;
+import java.time.Duration;
+import java.time.Instant;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -17,7 +18,7 @@ class CaseMapperTest {
     /** Spring builds its ObjectMapper the same way (ISO dates, java.time support). */
     private final ObjectMapper objectMapper = Jackson2ObjectMapperBuilder.json().build();
     private final CaseMapper mapper = new CaseMapper(objectMapper);
-    private final LocalDateTime now = LocalDateTime.of(2026, 12, 12, 19, 30);
+    private final Instant now = Instant.parse("2026-12-12T14:00:00Z");   // 19:30 IST
 
     /** A real case as printed by the scraper (main.py) on 28 Nov 2026. */
     static final String CASE_1_JSON = """
@@ -73,11 +74,11 @@ class CaseMapperTest {
         ScrapedCase listOnly = new ScrapedCase("HRGRA00004132026", "HRGRA0", "1140025", "CS", "321", "2026",
                 java.util.List.of("GYAN PRAKASH KAUSHIK"), java.util.List.of("SNEHLATA KAUSHIK"), "Yashdeep Sharma",
                 null, null, null, null, null, null, null, null, null, null, null, false);
-        mapper.mapScrapedCaseToLegalCase(listOnly, stored, now.plusDays(1));
+        mapper.mapScrapedCaseToLegalCase(listOnly, stored, now.plus(Duration.ofDays(1)));
 
         assertThat(stored.getNextHearingDate()).isEqualTo(LocalDate.of(2026, 12, 4));   // kept
         assertThat(stored.getHearingCount()).isEqualTo(8);
-        assertThat(stored.getLastCheckedAt()).isEqualTo(now.plusDays(1));
+        assertThat(stored.getLastCheckedAt()).isEqualTo(now.plus(Duration.ofDays(1)));
         assertThat(stored.getCreatedAt()).isEqualTo(now);                                // not reset
     }
 

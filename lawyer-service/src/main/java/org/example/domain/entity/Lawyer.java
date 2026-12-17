@@ -9,7 +9,7 @@ import lombok.Setter;
 import org.hibernate.annotations.JdbcTypeCode;
 import org.hibernate.type.SqlTypes;
 
-import java.time.LocalDateTime;
+import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
 
@@ -47,9 +47,9 @@ public class Lawyer {
     @Builder.Default
     private Integer totalCasesTracked = 0;
     @Column(name = "onboarded_at")
-    private LocalDateTime onboardedAt;
+    private Instant onboardedAt;
     @Column(name = "last_refreshed_at")
-    private LocalDateTime lastRefreshedAt;
+    private Instant lastRefreshedAt;
     @Column(name = "updated_at")
-    private LocalDateTime updatedAt;
+    private Instant updatedAt;
 }

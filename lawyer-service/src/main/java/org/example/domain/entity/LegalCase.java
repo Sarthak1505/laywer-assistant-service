@@ -11,7 +11,7 @@ import org.hibernate.annotations.JdbcTypeCode;
 import org.hibernate.type.SqlTypes;
 
 import java.time.LocalDate;
-import java.time.LocalDateTime;
+import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -66,7 +66,7 @@ public class LegalCase {
     @JdbcTypeCode(SqlTypes.ARRAY)
     @Column(name = "respondent_advocates", columnDefinition = "text[]")
     private List<String> respondentAdvocates;
-    // eCourts gives dates without a time, so LocalDate (not LocalDateTime)
+    // eCourts gives court days without a time or zone, so LocalDate (DATE). Moments below are Instant (TIMESTAMPTZ, UTC).
     @Column(name = "next_hearing_date")
     private LocalDate nextHearingDate;
     @Column(name = "previous_hearing_date")
@@ -85,14 +85,14 @@ public class LegalCase {
     private Integer hearingCount = 0;
     // tracked and lastNotifiedAt are per lawyer, so they live in LawyerCase
     @Column(name = "last_checked_at")
-    private LocalDateTime lastCheckedAt;
+    private Instant lastCheckedAt;
     // the scraper's full JSON for this case, kept for diffing on the next refresh
     @JdbcTypeCode(SqlTypes.JSON)
     @Column(name = "last_scraped_data", columnDefinition = "jsonb")
     private Map<String, Object> lastScrapedData;
     @Column(name = "created_at")
-    private LocalDateTime createdAt;
+    private Instant createdAt;
     @Column(name = "updated_at")
-    private LocalDateTime updatedAt;
+    private Instant updatedAt;
 
 }
