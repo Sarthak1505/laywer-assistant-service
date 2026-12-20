@@ -49,4 +49,7 @@ public class LawyerCase {
     private Instant lastNotifiedAt;
     @Column(name = "added_at")
     private Instant addedAt;
+    // set when the case stops appearing in this lawyer's search results; cleared when it's seen again
+    @Column(name = "missing_since")
+    private Instant missingSince;
 }

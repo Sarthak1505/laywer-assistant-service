@@ -35,6 +35,13 @@ public interface LawyerCaseRepository extends JpaRepository<LawyerCase, UUID> {
             """)
     List<LawyerCase> findTrackedWithCase(@Param("lawyerId") UUID lawyerId);
 
+    /** All of a lawyer's links, tracked or not, with the case loaded: what a refresh compares against. */
+    @Query("""
+            SELECT lc FROM LawyerCase lc JOIN FETCH lc.legalCase
+            WHERE lc.lawyer.id = :lawyerId
+            """)
+    List<LawyerCase> findAllWithCase(@Param("lawyerId") UUID lawyerId);
+
     /**
      * Every active lawyer with at least one due case, most overdue first. The same rule as
      * RefreshPlanner.isDue (an integration test checks the two agree):

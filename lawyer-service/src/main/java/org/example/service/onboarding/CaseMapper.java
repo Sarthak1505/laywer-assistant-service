@@ -80,7 +80,7 @@ public class CaseMapper {
         return petitioner + " vs " + respondent;
     }
 
-    static CaseStatus status(String raw) {
+    public static CaseStatus status(String raw) {
         if (raw == null) return CaseStatus.UNKNOWN;
         try {
             return CaseStatus.valueOf(raw.trim().toUpperCase(Locale.ROOT));

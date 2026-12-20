@@ -17,6 +17,8 @@ import java.util.UUID;
 public record RefreshPlan(UUID lawyerId,
                           String lawyerName,
                           String barNumber,
+                          String state,
+                          String district,
                           LocalDate today,
                           List<DueCase> dueCases,
                           List<String> complexesToSearch,

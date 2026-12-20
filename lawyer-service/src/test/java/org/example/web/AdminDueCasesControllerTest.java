@@ -68,7 +68,7 @@ class AdminDueCasesControllerTest {
 
     @Test
     void showsOneLawyersPlan() throws Exception {
-        when(planner.planFor(LAWYER)).thenReturn(new RefreshPlan(LAWYER, "Yashdeep Sharma", "PH/2624/2024",
+        when(planner.planFor(LAWYER)).thenReturn(new RefreshPlan(LAWYER, "Yashdeep Sharma", "PH/2624/2024", "Haryana", "Gurugram",
                 LocalDate.of(2026, 12, 24),
                 List.of(new RefreshPlan.DueCase("HRGRA00005482025", "A vs B", LocalDate.of(2026, 12, 23), "1140025")),
                 List.of("1140025"), List.of("HRGRA00004132026"), LocalDate.of(2026, 12, 23)));
