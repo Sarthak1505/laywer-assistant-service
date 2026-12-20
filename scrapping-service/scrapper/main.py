@@ -13,6 +13,7 @@ exit code : 0 ok | 1 unexpected error | 2 bad input | 3 eCourts unavailable |
 import argparse
 import json
 import sys
+import traceback
 
 from browser import open_browser
 from errors import ScrapeError
@@ -80,10 +81,13 @@ def main(argv=None):
     except ScrapeError as e:
         # Already classified (errors.py): the exit code tells the caller how to react
         print(f"Scrape failed ({e.kind}, exit {e.exit_code}): {e}", file=sys.stderr)
+        if e.exit_code == 1:
+            traceback.print_exception(e, file=sys.stderr)   # a bug: show where (stderr, never stdout)
         return e.exit_code
     except Exception as e:
         # Anything else is a bug in the scraper (e.g. the browser failed to start)
         print(f"Scrape failed (unexpected error, exit 1): {type(e).__name__}: {e}", file=sys.stderr)
+        traceback.print_exception(e, file=sys.stderr)
         return 1
 
     print(json.dumps(cases, indent=2 if args.pretty else None, ensure_ascii=False))

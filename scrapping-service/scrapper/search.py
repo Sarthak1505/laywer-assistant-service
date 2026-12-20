@@ -14,6 +14,23 @@ from errors import CaptchaNotSolvedError, InvalidInputError
 RESULTS_BOX_ID = "res_adv_name"
 CAPTCHA_INPUT_ID = "adv_captcha_code"
 
+# What a search can end in, read from the page after Go (see search_outcome)
+ANSWERED = "answered"            # the results box was filled: a table, or "Record not found"
+WRONG_CAPTCHA = "wrong captcha"  # eCourts' pop-up said "Invalid Captcha..."
+
+# eCourts shows validation errors in a pop-up (#validateError), not in the results box.
+# Its text stays in the page after it's closed, so only a VISIBLE pop-up counts.
+ERROR_POPUP_TEXT_JS = """
+const popup = document.getElementById('validateError');
+if (!popup || !(popup.classList.contains('show') || getComputedStyle(popup).display !== 'none')) return '';
+const message = popup.querySelector('.alert-danger-cust');
+return message ? message.textContent : '';
+"""
+CLOSE_ERROR_POPUP_JS = """
+if (typeof closeModel === 'function') { closeModel({modal_id: 'validateError'}); }
+else { const close = document.querySelector('#validateError .btn-close'); if (close) close.click(); }
+"""
+
 
 def _wait_for_options(wait, select_id):
     # Wait until the dropdown has more than the "Select..." placeholder option
@@ -79,6 +96,37 @@ def open_search_page(driver, state, district, court_complexes):
     return resolve_complexes(_complex_options(driver), court_complexes)
 
 
+def search_outcome(results_text, popup_text):
+    """What the page shows after Go: ANSWERED, WRONG_CAPTCHA, or None (nothing yet, keep waiting).
+
+    results_text: the results box's text. popup_text: the VISIBLE error pop-up's text ("" if none).
+    A pop-up about anything other than the CAPTCHA (e.g. a missing bar number) is our bad input.
+    Pure function (no browser), tested in test/test_search.py.
+    """
+    popup = " ".join((popup_text or "").split())
+    if popup:
+        if "captcha" in popup.lower():
+            return WRONG_CAPTCHA
+        raise InvalidInputError(f"eCourts rejected the search: {popup}")
+    if (results_text or "").strip():
+        return ANSWERED
+    return None
+
+
+def _results_text(driver):
+    return driver.find_element(By.ID, RESULTS_BOX_ID).get_attribute("textContent") or ""
+
+
+def _popup_text(driver):
+    return driver.execute_script(ERROR_POPUP_TEXT_JS) or ""
+
+
+def _close_error_popup(driver):
+    driver.execute_script(CLOSE_ERROR_POPUP_JS)
+    # Wait until it's gone, or the next check would count the same wrong CAPTCHA twice
+    WebDriverWait(driver, config.WAIT_TIMEOUT_SEC).until(lambda d: not _popup_text(d))
+
+
 def _type_into(driver, element_id, text):
     field = driver.find_element(By.ID, element_id)
     field.clear()               # the form may still hold the previous complex's values
@@ -106,22 +154,39 @@ def search_complex(driver, complex_value, bar_state, bar_code, bar_year):
     _type_into(driver, "adv_bar_code", bar_code)
     _type_into(driver, "adv_bar_year", bar_year)
 
-    # 4. Empty the results box and the old CAPTCHA. Otherwise the wait below would see the
-    #    PREVIOUS complex's results straight away and read them as this complex's.
+    # 4. Empty the results box and the old CAPTCHA, and close a leftover error pop-up. Otherwise
+    #    the wait below would see the PREVIOUS complex's results straight away and read them as this complex's.
     driver.execute_script(
         "for (const id of arguments) { const e = document.getElementById(id);"
         " if (e) { if ('value' in e) e.value = ''; else e.innerHTML = ''; } }",
         RESULTS_BOX_ID, CAPTCHA_INPUT_ID)
+    if _popup_text(driver):
+        _close_error_popup(driver)
 
-    # 5. The human types the CAPTCHA and clicks Go. The prompt goes to stderr: stdout is JSON only.
-    print(f"[{code}] Type the CAPTCHA in the browser and click Go "
-          f"(waiting up to {config.CAPTCHA_WAIT_SEC // 60} min)...", file=sys.stderr, flush=True)
-    try:
-        WebDriverWait(driver, config.CAPTCHA_WAIT_SEC).until(
-            lambda d: d.find_element(By.ID, RESULTS_BOX_ID).get_attribute("textContent").strip() != ""
-        )
-    except TimeoutException as e:
-        # The page is fine; a human just didn't finish in time (not "eCourts unavailable")
-        raise CaptchaNotSolvedError(f"no CAPTCHA was entered for complex {code} "
-                                    f"within {config.CAPTCHA_WAIT_SEC // 60} minutes") from e
+    # 5. The human types the CAPTCHA and clicks Go; a wrong one can be retyped (eCourts shows a new image)
+    _wait_for_answer(driver, code)
     return driver.find_element(By.ID, RESULTS_BOX_ID)
+
+
+def _wait_for_answer(driver, code):
+    """Waits until eCourts answers the search. A wrong CAPTCHA is reported as such (never as
+    "no cases") and the human may try again, up to config.CAPTCHA_ATTEMPTS times.
+    Prompts go to stderr: stdout is JSON only."""
+    minutes = config.CAPTCHA_WAIT_SEC // 60
+    print(f"[{code}] Type the CAPTCHA in the browser and click Go (waiting up to {minutes} min)...",
+          file=sys.stderr, flush=True)
+    for attempt in range(1, config.CAPTCHA_ATTEMPTS + 1):
+        try:
+            outcome = WebDriverWait(driver, config.CAPTCHA_WAIT_SEC).until(
+                lambda d: search_outcome(_results_text(d), _popup_text(d)))
+        except TimeoutException as e:
+            # The page is fine; a human just didn't finish in time (not "eCourts unavailable")
+            raise CaptchaNotSolvedError(f"no CAPTCHA was entered for complex {code} within {minutes} minutes") from e
+        if outcome == ANSWERED:
+            return
+
+        _close_error_popup(driver)
+        if attempt == config.CAPTCHA_ATTEMPTS:
+            raise CaptchaNotSolvedError(f"wrong CAPTCHA {attempt} times for complex {code}")
+        print(f"[{code}] eCourts says the CAPTCHA was wrong ({attempt} of {config.CAPTCHA_ATTEMPTS}). "
+              f"Type the new one and click Go...", file=sys.stderr, flush=True)

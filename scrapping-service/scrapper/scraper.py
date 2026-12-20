@@ -9,9 +9,9 @@ from selenium.webdriver.support import expected_conditions as EC
 from selenium.webdriver.support.wait import WebDriverWait
 
 import config
-from errors import classify_failure
+from errors import LayoutChangedError, classify_failure
 from normalizer import is_valid_cnr
-from parser import parse_case_detail, parse_results
+from parser import parse_case_detail, parse_results, says_no_records
 from search import complex_code_of, open_search_page, search_complex
 
 
@@ -79,9 +79,14 @@ def _scrape_complex(driver, complex_value, bar_state, bar_code, bar_year, skip_d
     results_box = search_complex(driver, complex_value, bar_state, bar_code, bar_year)
     cases = parse_results(results_box)
     if not cases:
-        # No table: "no records found", an invalid CAPTCHA, or something else. Show what the site said.
+        # A wrong CAPTCHA never gets here (search_complex reports it). Only eCourts' own
+        # "Record not found" means no cases; anything else is unknown and fails loudly,
+        # so the caller never mistakes it for "every case disappeared".
         site_says = " ".join(results_box.get_attribute("textContent").split())[:300]
-        _log(f"[{code}] Found 0 cases. Site says: {site_says}")
+        if not says_no_records(site_says):
+            raise LayoutChangedError(f"complex {code}: no results table and no 'Record not found'; "
+                                     f"site says: {site_says!r}")
+        _log(f"[{code}] Found 0 cases (eCourts: Record not found)")
         return cases
 
     to_open = [c for c in cases if c["cnr"] not in skip_details]

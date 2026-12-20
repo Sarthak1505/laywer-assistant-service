@@ -192,8 +192,9 @@ public class RefreshService {
     /**
      * Tracked cases in a searched complex that didn't appear: probably disposed or transferred
      * (confirmed later, LA-36). Marked per lawyer, once. If a complex returned NO cases while the
-     * lawyer has tracked cases there, nothing is marked: that looks like a wrong CAPTCHA (LA-20),
-     * not like every case ending at once.
+     * lawyer has tracked cases there, nothing is marked: every case ending at once is far less
+     * likely than a wrong bar number or an eCourts glitch, so a human looks first. (A wrong
+     * CAPTCHA no longer gets here: the scraper reports it as exit 6, LA-20.)
      */
     private static List<CaseRef> markMissing(RefreshPlan plan, Map<String, LawyerCase> linksByCnr,
                                              Map<String, ScrapedCase> scrapedByCnr, Instant now, List<String> warnings) {
@@ -209,7 +210,7 @@ public class RefreshService {
             if (!complexesWithResults.contains(complex)) {
                 if (!trackedHere.isEmpty()) {
                     warnings.add("complex " + complex + " returned no cases although " + trackedHere.size()
-                            + " tracked case(s) are there; possibly a wrong CAPTCHA. Nothing marked missing.");
+                            + " tracked case(s) are there; eCourts said 'Record not found'. Nothing marked missing; please check.");
                 }
                 continue;
             }

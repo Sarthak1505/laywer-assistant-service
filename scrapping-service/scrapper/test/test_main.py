@@ -92,6 +92,13 @@ def test_main_returns_the_failure_exit_code(monkeypatch, capsys, error, code):
     assert f"exit {code}" in err
 
 
+def test_an_unexpected_error_prints_where_it_happened(monkeypatch, capsys):
+    assert run_main_with_failure(monkeypatch, AttributeError("'NoneType' object has no attribute 'tag_name'")) == 1
+    out, err = capsys.readouterr()
+    assert out == ""
+    assert "Traceback" in err and "failing_scrape" in err   # the line that failed, for a bug report
+
+
 def test_main_prints_json_on_success(monkeypatch, capsys):
     monkeypatch.setattr(main_module, "open_browser", lambda: nullcontext("fake-driver"))
     monkeypatch.setattr(main_module, "scrape_by_bar_code",
