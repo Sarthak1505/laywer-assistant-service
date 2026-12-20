@@ -1,0 +1,267 @@
+package org.example.service.refresh;
+
+import org.example.constants.RefreshConstants;
+import org.example.domain.entity.CaseHistory;
+import org.example.domain.entity.Lawyer;
+import org.example.domain.entity.LawyerCase;
+import org.example.domain.entity.LawyerComplexSearch;
+import org.example.domain.entity.LegalCase;
+import org.example.domain.repository.CaseHistoryRepository;
+import org.example.domain.repository.LawyerCaseRepository;
+import org.example.domain.repository.LawyerComplexSearchRepository;
+import org.example.domain.repository.LawyerRepository;
+import org.example.domain.repository.LegalCaseRepository;
+import org.example.service.onboarding.CaseMapper;
+import org.example.service.refresh.RefreshResult.CaseRef;
+import org.example.service.refresh.RefreshResult.Change;
+import org.example.service.refresh.RefreshResult.Rejected;
+import org.example.service.refresh.RefreshResult.Waiting;
+import org.example.service.scraper.ScrapedCase;
+import org.example.service.scraper.ScraperClient;
+import org.example.util.ValidationUtil;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
+
+import java.time.Clock;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.time.temporal.ChronoUnit;
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.TreeMap;
+import java.util.UUID;
+import java.util.function.Function;
+import java.util.stream.Collectors;
+
+/**
+ * LA-10: refresh one lawyer. Runs tonight's plan (LA-9) through the scraper, then compares what
+ * eCourts shows with what we stored: changed facts go to case_history, new cases are linked,
+ * cases that disappeared are marked. Today called by POST /v1/admin/lawyers/{id}/refresh; the
+ * job worker (LA-11) will call the same method.
+ */
+@Service
+public class RefreshService {
+
+    private static final Logger LOGGER = LoggerFactory.getLogger(RefreshService.class);
+
+    private final RefreshPlanner planner;
+    private final LawyerRepository lawyerRepository;
+    private final LegalCaseRepository legalCaseRepository;
+    private final LawyerCaseRepository lawyerCaseRepository;
+    private final CaseHistoryRepository caseHistoryRepository;
+    private final LawyerComplexSearchRepository complexSearchRepository;
+    private final ScraperClient scraper;
+    private final CaseMapper caseMapper;
+    private final TransactionTemplate transactions;
+    private final Clock clock;
+
+    public RefreshService(RefreshPlanner planner, LawyerRepository lawyerRepository,
+                          LegalCaseRepository legalCaseRepository, LawyerCaseRepository lawyerCaseRepository,
+                          CaseHistoryRepository caseHistoryRepository, LawyerComplexSearchRepository complexSearchRepository,
+                          ScraperClient scraper, CaseMapper caseMapper, PlatformTransactionManager transactionManager,
+                          Clock clock) {
+        this.planner = planner;
+        this.lawyerRepository = lawyerRepository;
+        this.legalCaseRepository = legalCaseRepository;
+        this.lawyerCaseRepository = lawyerCaseRepository;
+        this.caseHistoryRepository = caseHistoryRepository;
+        this.complexSearchRepository = complexSearchRepository;
+        this.scraper = scraper;
+        this.caseMapper = caseMapper;
+        this.transactions = new TransactionTemplate(transactionManager);
+        this.clock = clock;
+    }
+
+    public RefreshResult refresh(UUID lawyerId) {
+        RefreshPlan plan = planner.planFor(lawyerId);   // loads the lawyer once; 404 if unknown
+        if (!plan.hasDueCases()) {
+            return RefreshResult.nothingDue(plan, Instant.now(clock));   // no browser, no CAPTCHA
+        }
+
+        // 1. Scrape with NO transaction open (minutes, one CAPTCHA per complex). A failure throws
+        //    and nothing is saved: the cases stay due and are tried again.
+        List<ScrapedCase> scraped = scraper.scrapeByBarNumber(plan.state(), plan.district(),
+                plan.complexesToSearch(), plan.barNumber(), Set.copyOf(plan.skipDetails()));
+
+        // 2. Compare and save in one short transaction: all of this lawyer's updates, or none.
+        return transactions.execute(status -> apply(plan, scraped));
+    }
+
+    private RefreshResult apply(RefreshPlan plan, List<ScrapedCase> scrapedCases) {
+        Instant now = Instant.now(clock);
+        LocalDate today = LocalDate.now(clock);
+        // The lawyer was read once, by the planner. Here we only need it as the target of new links:
+        // getReferenceById gives that without a query. Its columns are updated directly (recordRefresh).
+        Lawyer lawyer = lawyerRepository.getReferenceById(plan.lawyerId());
+        // Sorted by CNR, so lists built from it (missing cases) come out in the same order every time
+        Map<String, LawyerCase> linksByCnr = lawyerCaseRepository.findAllWithCase(plan.lawyerId()).stream()
+                .collect(Collectors.toMap(link -> link.getLegalCase().getCnr(), Function.identity(),
+                        (first, second) -> first, TreeMap::new));
+        Map<String, ScrapedCase> scrapedByCnr = validAndUnique(scrapedCases);
+
+        List<Change> changes = new ArrayList<>();
+        List<CaseRef> newCases = new ArrayList<>();
+        List<Rejected> rejected = new ArrayList<>();
+        for (ScrapedCase scraped : scrapedByCnr.values()) {
+            LawyerCase link = linksByCnr.get(scraped.cnr());
+            if (link == null) {
+                addNewCase(lawyer, scraped, today, now, newCases, rejected);
+            } else {
+                updateKnownCase(link, scraped, today, now, changes, rejected);
+            }
+        }
+
+        List<String> warnings = new ArrayList<>();
+        List<CaseRef> missing = markMissing(plan, linksByCnr, scrapedByCnr, now, warnings);
+        List<Waiting> waiting = stillWaiting(plan, linksByCnr, today);
+        recordSearches(lawyer, plan.complexesToSearch(), now);
+        updateLawyer(plan.lawyerId(), newCases, now);
+
+        LOGGER.info("Refreshed {} ({}): searched {}, {} case(s) seen, {} change(s), {} new, {} missing, {} waiting, {} rejected",
+                plan.lawyerName(), plan.barNumber(), plan.complexesToSearch(), scrapedByCnr.size(),
+                changes.size(), newCases.size(), missing.size(), waiting.size(), rejected.size());
+        warnings.forEach(warning -> LOGGER.warn("{}: {}", plan.barNumber(), warning));
+        return new RefreshResult(plan.lawyerId(), plan.lawyerName(), now, true, plan.complexesToSearch(),
+                scrapedByCnr.size(), changes, newCases, missing, waiting, rejected, warnings);
+    }
+
+    /** One entry per CNR; anything without a valid CNR can't be matched and is skipped. */
+    private static Map<String, ScrapedCase> validAndUnique(List<ScrapedCase> scrapedCases) {
+        Map<String, ScrapedCase> byCnr = new LinkedHashMap<>();
+        for (ScrapedCase scraped : scrapedCases) {
+            if (ValidationUtil.isValidCnr(scraped.cnr())) {
+                byCnr.putIfAbsent(scraped.cnr(), scraped);
+            } else {
+                LOGGER.warn("Skipping a case without a valid CNR: {} {}/{}", scraped.caseType(), scraped.caseNumber(), scraped.caseYear());
+            }
+        }
+        return byCnr;
+    }
+
+    /**
+     * A case we already know for this lawyer: sanity check, record every changed field in
+     * case_history, then update the stored case. The case is shared, so every lawyer on it sees
+     * the update; LA-15 notifies each of them from these history rows.
+     */
+    private void updateKnownCase(LawyerCase link, ScrapedCase scraped, LocalDate today, Instant now,
+                                 List<Change> changes, List<Rejected> rejected) {
+        LegalCase legalCase = link.getLegalCase();
+        link.setMissingSince(null);   // seen again
+
+        List<String> problems = CaseSanityCheck.problems(legalCase, scraped, today);
+        if (!problems.isEmpty()) {
+            rejected.add(new Rejected(scraped.cnr(), problems));
+            return;   // stored case untouched: it stays due and is checked again
+        }
+        for (FieldChange change : CaseChangeDetector.detect(legalCase, scraped)) {
+            caseHistoryRepository.save(CaseHistory.builder().legalCase(legalCase).fieldChanged(change.field().name())
+                    .oldValue(change.oldValue()).newValue(change.newValue()).detectedAt(now).build());
+            changes.add(new Change(legalCase.getCnr(), legalCase.getCaseTitle(), change.field(), change.oldValue(), change.newValue()));
+        }
+        caseMapper.mapScrapedCaseToLegalCase(scraped, legalCase, now);
+    }
+
+    /**
+     * A CNR this lawyer isn't linked to yet: a newly registered case. Reuse the stored case if
+     * another lawyer brought it in, and link it as tracked.
+     */
+    private void addNewCase(Lawyer lawyer, ScrapedCase scraped, LocalDate today, Instant now,
+                            List<CaseRef> newCases, List<Rejected> rejected) {
+        LegalCase legalCase = legalCaseRepository.findByCnr(scraped.cnr()).orElseGet(LegalCase::new);
+        List<String> problems = CaseSanityCheck.problems(legalCase, scraped, today);
+        if (!problems.isEmpty()) {
+            rejected.add(new Rejected(scraped.cnr(), problems));
+            return;
+        }
+        caseMapper.mapScrapedCaseToLegalCase(scraped, legalCase, now);
+        legalCase = legalCaseRepository.save(legalCase);
+        lawyerCaseRepository.save(LawyerCase.builder().lawyer(lawyer).legalCase(legalCase).addedAt(now).build());
+        if (scraped.courtComplexCode() != null) {
+            lawyerRepository.addCourtComplex(lawyer.getId(), scraped.courtComplexCode());   // no-op if already listed
+        }
+        newCases.add(new CaseRef(legalCase.getCnr(), legalCase.getCaseTitle(), legalCase.getNextHearingDate()));
+    }
+
+    /**
+     * Tracked cases in a searched complex that didn't appear: probably disposed or transferred
+     * (confirmed later, LA-36). Marked per lawyer, once. If a complex returned NO cases while the
+     * lawyer has tracked cases there, nothing is marked: that looks like a wrong CAPTCHA (LA-20),
+     * not like every case ending at once.
+     */
+    private static List<CaseRef> markMissing(RefreshPlan plan, Map<String, LawyerCase> linksByCnr,
+                                             Map<String, ScrapedCase> scrapedByCnr, Instant now, List<String> warnings) {
+        Set<String> complexesWithResults = new HashSet<>();
+        scrapedByCnr.values().forEach(scraped -> complexesWithResults.add(scraped.courtComplexCode()));
+
+        List<CaseRef> missing = new ArrayList<>();
+        for (String complex : plan.complexesToSearch()) {
+            List<LawyerCase> trackedHere = linksByCnr.values().stream()
+                    .filter(link -> Boolean.TRUE.equals(link.getTracked()))
+                    .filter(link -> complex.equals(link.getLegalCase().getCourtComplexCode()))
+                    .toList();
+            if (!complexesWithResults.contains(complex)) {
+                if (!trackedHere.isEmpty()) {
+                    warnings.add("complex " + complex + " returned no cases although " + trackedHere.size()
+                            + " tracked case(s) are there; possibly a wrong CAPTCHA. Nothing marked missing.");
+                }
+                continue;
+            }
+            for (LawyerCase link : trackedHere) {
+                LegalCase legalCase = link.getLegalCase();
+                if (!scrapedByCnr.containsKey(legalCase.getCnr())) {
+                    if (link.getMissingSince() == null) {
+                        link.setMissingSince(now);
+                    }
+                    missing.add(new CaseRef(legalCase.getCnr(), legalCase.getCaseTitle(), legalCase.getNextHearingDate()));
+                }
+            }
+        }
+        return missing;
+    }
+
+    /**
+     * Due cases that were searched but still show a date on or before today: eCourts hasn't been
+     * updated yet. They stay due for tomorrow. Stale after a few days: a human should look.
+     */
+    private static List<Waiting> stillWaiting(RefreshPlan plan, Map<String, LawyerCase> linksByCnr, LocalDate today) {
+        List<Waiting> waiting = new ArrayList<>();
+        for (RefreshPlan.DueCase due : plan.dueCases()) {
+            LawyerCase link = linksByCnr.get(due.cnr());
+            if (link == null || link.getMissingSince() != null) {
+                continue;   // reported as missing instead
+            }
+            LegalCase legalCase = link.getLegalCase();
+            LocalDate next = legalCase.getNextHearingDate();
+            if (next != null && !next.isAfter(today)) {
+                long days = ChronoUnit.DAYS.between(next, today);
+                waiting.add(new Waiting(legalCase.getCnr(), legalCase.getCaseTitle(), next, days,
+                        days >= RefreshConstants.STALE_AFTER_DAYS));
+            }
+        }
+        return waiting;
+    }
+
+    /** Every search lists all the lawyer's cases there, so it also counts as new-case discovery. */
+    private void recordSearches(Lawyer lawyer, List<String> complexes, Instant now) {
+        for (String complex : complexes) {
+            LawyerComplexSearch search = complexSearchRepository.findByLawyerIdAndCourtComplexCode(lawyer.getId(), complex)
+                    .orElseGet(() -> LawyerComplexSearch.builder().lawyer(lawyer).courtComplexCode(complex).build());
+            search.setLastSearchedAt(now);
+            complexSearchRepository.save(search);
+        }
+    }
+
+    /** Last refreshed time and the new total, written directly; the lawyer may have been deleted meanwhile. */
+    private void updateLawyer(UUID lawyerId, List<CaseRef> newCases, Instant now) {
+        if (lawyerRepository.recordRefresh(lawyerId, now, newCases.size()) == 0) {
+            throw new LawyerNotFoundException(lawyerId);   // rolls the whole refresh back
+        }
+    }
+}

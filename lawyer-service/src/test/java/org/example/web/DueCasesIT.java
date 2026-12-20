@@ -1,16 +1,10 @@
 package org.example.web;
 
 import org.example.AbstractIntegrationTest;
-import org.example.constants.TimeConstants;
+import org.example.FixedClockConfig;
 import org.junit.jupiter.api.Test;
-import org.springframework.boot.test.context.TestConfiguration;
-import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
-import org.springframework.context.annotation.Primary;
 
-import java.time.Clock;
-import java.time.LocalDate;
-import java.time.LocalTime;
 import java.util.UUID;
 
 import static org.hamcrest.Matchers.contains;
@@ -25,19 +19,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  * "today" fixed at 24 Dec 2026 so the results never depend on when the test runs.
  * The rows are the boundary table from the LA-9 review doc.
  */
-@Import(DueCasesIT.FixedClock.class)
+@Import(FixedClockConfig.class)
 class DueCasesIT extends AbstractIntegrationTest {
-
-    /** Test-only: replaces the real India clock with one stuck at 24 Dec 2026, noon IST. */
-    @TestConfiguration
-    static class FixedClock {
-        @Bean
-        @Primary   // wins over ClockConfig's clock wherever a Clock is injected
-        Clock fixedClock() {
-            return Clock.fixed(LocalDate.of(2026, 12, 24).atTime(LocalTime.NOON).atZone(TimeConstants.INDIA).toInstant(),
-                    TimeConstants.INDIA);
-        }
-    }
 
     private static final String SOHNA = "1140025";
     private static final String DISTRICT_COURT = "1140024";

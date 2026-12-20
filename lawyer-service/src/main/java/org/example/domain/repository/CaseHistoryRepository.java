@@ -5,6 +5,6 @@ import org.springframework.data.jpa.repository.JpaRepository;
 
 import java.util.UUID;
 
-/** Used by change detection (next step); declared now so the data layer is complete. */
+/** One row per changed field, written by change detection (RefreshService). */
 public interface CaseHistoryRepository extends JpaRepository<CaseHistory, UUID> {
 }

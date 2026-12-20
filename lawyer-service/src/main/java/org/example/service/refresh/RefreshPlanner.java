@@ -73,7 +73,8 @@ public class RefreshPlanner {
         Set<String> complexes = complexesToSearch(due, lawyer);
         Set<String> skip = skipDetails(trackedCases, due, complexes);
 
-        return new RefreshPlan(lawyer.getId(), lawyer.getName(), lawyer.getBarNumber(), today,
+        return new RefreshPlan(lawyer.getId(), lawyer.getName(), lawyer.getBarNumber(),
+                lawyer.getStateCode(), lawyer.getDistrict(), today,
                 due.stream().map(RefreshPlanner::toDueCase).toList(),
                 List.copyOf(complexes), List.copyOf(skip), oldestDueDate(due));
     }
