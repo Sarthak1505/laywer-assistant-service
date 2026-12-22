@@ -13,7 +13,7 @@ public class ScrapeFailedException extends RuntimeException {
         SITE_UNAVAILABLE(3, true),     // eCourts down or slow: retry later with backoff
         BLOCKED(4, false),             // eCourts blocked our IP: pause ALL scraping for hours
         LAYOUT_CHANGED(5, false),      // eCourts changed its page: fix the scraper
-        CAPTCHA_NOT_SOLVED(6, true),   // nobody typed the CAPTCHA in time: retry when someone is there
+        CAPTCHA_NOT_SOLVED(6, true),   // not typed in time, or wrong 3 times: retry when someone is there
         TIMED_OUT(-1, true),           // the whole scrape took longer than app.scraper.timeout
         NOT_STARTED(-1, false),        // python or main.py not found: configuration problem
         BAD_OUTPUT(-1, false);         // exit 0 but stdout wasn't valid JSON: a bug

@@ -5,7 +5,7 @@ import pytest
 from selenium.common.exceptions import TimeoutException
 
 import scraper
-from errors import BlockedError, InvalidInputError, SiteUnavailableError
+from errors import BlockedError, InvalidInputError, LayoutChangedError, SiteUnavailableError
 
 CNR_1 = "HRGRA00004132026"
 CNR_2 = "HRGRA00005482025"
@@ -21,11 +21,12 @@ class FakeDriver:
 
 
 class FakeResultsBox:
-    def __init__(self, complex_value):
+    def __init__(self, complex_value, text="  Record not found  "):
         self.complex_value = complex_value
+        self.text = text
 
     def get_attribute(self, name):
-        return "  No records found  "
+        return self.text
 
 
 def list_row(cnr):
@@ -122,9 +123,17 @@ def test_skipping_everything_opens_nothing(fake_site):
     assert len(cases) == 3
 
 
-def test_no_results_returns_empty_list(monkeypatch, fake_site):
+def test_record_not_found_returns_empty_list(monkeypatch, fake_site):
     monkeypatch.setattr(scraper, "parse_results", lambda box: [])
     assert scrape() == []
+
+
+def test_unknown_text_without_a_table_fails_instead_of_returning_no_cases(monkeypatch, fake_site):
+    # Never "0 cases" unless eCourts said so: the caller would think every case disappeared
+    monkeypatch.setattr(scraper, "search_complex", lambda driver, value, *args: FakeResultsBox(value, "Something went wrong"))
+    monkeypatch.setattr(scraper, "parse_results", lambda box: [])
+    with pytest.raises(LayoutChangedError, match="Something went wrong"):
+        scrape()
 
 
 def test_unknown_complex_fails_before_any_search(monkeypatch, fake_site):

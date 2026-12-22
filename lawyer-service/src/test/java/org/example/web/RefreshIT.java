@@ -227,7 +227,7 @@ class RefreshIT extends AbstractIntegrationTest {
     }
 
     @Test
-    void anEmptyResultMarksNothingMissing() throws Exception {   // looks like a wrong CAPTCHA, not like every case ending
+    void anEmptyResultMarksNothingMissing() throws Exception {   // every case ending at once is unlikely: a human checks first
         scraperReturns();
 
         refresh().andExpect(status().isOk())

@@ -60,3 +60,82 @@ def test_resolve_complexes_names_every_unknown_one():
     message = str(error.value)
     assert "'9999999'" in message and "'Old Court'" in message
     assert "1140024 = District Court, Gurugram" in message     # lists what is available
+
+
+# ---------- what the page shows after Go (texts copied from eCourts, 20 Dec 2026) ----------
+
+from errors import CaptchaNotSolvedError  # noqa: E402
+import config  # noqa: E402
+import search  # noqa: E402
+from search import ANSWERED, WRONG_CAPTCHA, search_outcome  # noqa: E402
+
+
+@pytest.mark.parametrize("results_text, popup_text, outcome", [
+    ("", "", None),                                       # nothing yet: keep waiting
+    ("  \n ", "", None),
+    ("", "Invalid Captcha... ", WRONG_CAPTCHA),           # the pop-up, results box empty
+    ("Record not found", "", ANSWERED),                   # a real empty result is still an answer
+    ("Civil Court ... HRGRA00004132026 ...", "", ANSWERED),
+    ("Record not found", "Invalid Captcha...", WRONG_CAPTCHA),   # a visible pop-up wins
+])
+def test_search_outcome(results_text, popup_text, outcome):
+    assert search_outcome(results_text, popup_text) == outcome
+
+
+def test_a_popup_about_something_else_is_bad_input():
+    with pytest.raises(InvalidInputError, match="Enter Bar Code"):
+        search_outcome("", "Enter Bar Code")
+
+
+class FakePage:
+    """The results box and error pop-up after each click on Go. answers: one per attempt,
+    "wrong" (pop-up) or "found" (results). A closed pop-up stays closed until the human clicks
+    Go again (modelled as: the next time the results box is read)."""
+
+    def __init__(self, *answers):
+        self.answers = list(answers)
+        self.attempt = 0
+        self.closed = 0
+        self.popup_open = True
+
+    def _answer(self):
+        return self.answers[self.attempt] if self.attempt < len(self.answers) else None
+
+    def find_element(self, by, element_id):
+        page = self
+        self.popup_open = True   # the human clicked Go for this attempt
+
+        class Box:
+            def get_attribute(self, name):
+                return "Civil Court ... HRGRA00004132026" if page._answer() == "found" else ""
+        return Box()
+
+    def execute_script(self, js, *args):
+        if js == search.ERROR_POPUP_TEXT_JS:
+            return "Invalid Captcha... " if self.popup_open and self._answer() == "wrong" else ""
+        if js == search.CLOSE_ERROR_POPUP_JS:
+            self.closed += 1
+            self.attempt += 1
+            self.popup_open = False
+        return None
+
+
+def test_a_wrong_captcha_can_be_retyped(capsys):
+    page = FakePage("wrong", "found")
+    search._wait_for_answer(page, "1140025")
+    assert page.closed == 1
+    assert "CAPTCHA was wrong (1 of 3)" in capsys.readouterr().err
+
+
+def test_three_wrong_captchas_fail_with_exit_6():
+    page = FakePage("wrong", "wrong", "wrong", "found")
+    with pytest.raises(CaptchaNotSolvedError, match="wrong CAPTCHA 3 times") as failure:
+        search._wait_for_answer(page, "1140025")
+    assert failure.value.exit_code == 6
+    assert page.closed == 3   # the last pop-up is closed too, nothing left over
+
+
+def test_no_captcha_typed_in_time_fails_with_exit_6(monkeypatch):
+    monkeypatch.setattr(config, "CAPTCHA_WAIT_SEC", 0)
+    with pytest.raises(CaptchaNotSolvedError, match="no CAPTCHA was entered"):
+        search._wait_for_answer(FakePage(), "1140025")

@@ -10,6 +10,16 @@ def _text(element):
 
 # ---------- Part A: the results list ----------
 
+# What eCourts puts in the results box (<div id="nodata">) when the search really found nothing
+NO_RECORDS_TEXT = "record not found"
+
+
+def says_no_records(results_text):
+    """True only for eCourts' own "Record not found". Any other text without a table is
+    unknown and must not be read as "this lawyer has no cases here"."""
+    return NO_RECORDS_TEXT in " ".join((results_text or "").split()).lower()
+
+
 
 def _row_to_case(cell_texts, cnr, view_js):
     # "CS/321/2026" -> "CS", "321", "2026"
