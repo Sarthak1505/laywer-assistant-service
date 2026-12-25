@@ -11,6 +11,7 @@ import org.example.domain.repository.LawyerCaseRepository;
 import org.example.domain.repository.LawyerComplexSearchRepository;
 import org.example.domain.repository.LawyerRepository;
 import org.example.domain.repository.LegalCaseRepository;
+import org.example.service.jobs.UncheckedCaseResolver;
 import org.example.service.onboarding.CaseMapper;
 import org.example.service.refresh.RefreshResult.CaseRef;
 import org.example.service.refresh.RefreshResult.Change;
@@ -43,8 +44,8 @@ import java.util.stream.Collectors;
 /**
  * LA-10: refresh one lawyer. Runs tonight's plan (LA-9) through the scraper, then compares what
  * eCourts shows with what we stored: changed facts go to case_history, new cases are linked,
- * cases that disappeared are marked. Today called by POST /v1/admin/lawyers/{id}/refresh; the
- * job worker (LA-11) will call the same method.
+ * cases that disappeared are marked. Called by the job worker (LA-11) and by
+ * POST /v1/admin/lawyers/{id}/refresh.
  */
 @Service
 public class RefreshService {
@@ -59,14 +60,15 @@ public class RefreshService {
     private final LawyerComplexSearchRepository complexSearchRepository;
     private final ScraperClient scraper;
     private final CaseMapper caseMapper;
+    private final UncheckedCaseResolver uncheckedResolver;
     private final TransactionTemplate transactions;
     private final Clock clock;
 
     public RefreshService(RefreshPlanner planner, LawyerRepository lawyerRepository,
                           LegalCaseRepository legalCaseRepository, LawyerCaseRepository lawyerCaseRepository,
                           CaseHistoryRepository caseHistoryRepository, LawyerComplexSearchRepository complexSearchRepository,
-                          ScraperClient scraper, CaseMapper caseMapper, PlatformTransactionManager transactionManager,
-                          Clock clock) {
+                          ScraperClient scraper, CaseMapper caseMapper, UncheckedCaseResolver uncheckedResolver,
+                          PlatformTransactionManager transactionManager, Clock clock) {
         this.planner = planner;
         this.lawyerRepository = lawyerRepository;
         this.legalCaseRepository = legalCaseRepository;
@@ -75,12 +77,19 @@ public class RefreshService {
         this.complexSearchRepository = complexSearchRepository;
         this.scraper = scraper;
         this.caseMapper = caseMapper;
+        this.uncheckedResolver = uncheckedResolver;
         this.transactions = new TransactionTemplate(transactionManager);
         this.clock = clock;
     }
 
+    /** Tonight's refresh: cases with a hearing today or earlier. */
     public RefreshResult refresh(UUID lawyerId) {
-        RefreshPlan plan = planner.planFor(lawyerId);   // loads the lawyer once; 404 if unknown
+        return refresh(lawyerId, LocalDate.now(clock));
+    }
+
+    /** A refresh of the cases due by {@code dueBy} (the morning catch-up passes yesterday). */
+    public RefreshResult refresh(UUID lawyerId, LocalDate dueBy) {
+        RefreshPlan plan = planner.planFor(lawyerId, dueBy);   // loads the lawyer once; 404 if unknown
         if (!plan.hasDueCases()) {
             return RefreshResult.nothingDue(plan, Instant.now(clock));   // no browser, no CAPTCHA
         }
@@ -109,14 +118,17 @@ public class RefreshService {
         List<Change> changes = new ArrayList<>();
         List<CaseRef> newCases = new ArrayList<>();
         List<Rejected> rejected = new ArrayList<>();
+        List<LegalCase> readCases = new ArrayList<>();
         for (ScrapedCase scraped : scrapedByCnr.values()) {
             LawyerCase link = linksByCnr.get(scraped.cnr());
-            if (link == null) {
-                addNewCase(lawyer, scraped, today, now, newCases, rejected);
-            } else {
-                updateKnownCase(link, scraped, today, now, changes, rejected);
+            LegalCase saved = link == null
+                    ? addNewCase(lawyer, scraped, today, now, newCases, rejected)
+                    : updateKnownCase(link, scraped, today, now, changes, rejected);
+            if (saved != null && scraped.detailsFetched()) {
+                readCases.add(saved);
             }
         }
+        uncheckedResolver.casesRead(readCases, now);   // the morning report must not say "couldn't fetch" about these
 
         List<String> warnings = new ArrayList<>();
         List<CaseRef> missing = markMissing(plan, linksByCnr, scrapedByCnr, now, warnings);
@@ -148,9 +160,10 @@ public class RefreshService {
     /**
      * A case we already know for this lawyer: sanity check, record every changed field in
      * case_history, then update the stored case. The case is shared, so every lawyer on it sees
-     * the update; LA-15 notifies each of them from these history rows.
+     * the update; LA-15 notifies each of them from these history rows. Returns the updated case,
+     * or null if it was rejected.
      */
-    private void updateKnownCase(LawyerCase link, ScrapedCase scraped, LocalDate today, Instant now,
+    private LegalCase updateKnownCase(LawyerCase link, ScrapedCase scraped, LocalDate today, Instant now,
                                  List<Change> changes, List<Rejected> rejected) {
         LegalCase legalCase = link.getLegalCase();
         link.setMissingSince(null);   // seen again
@@ -158,7 +171,7 @@ public class RefreshService {
         List<String> problems = CaseSanityCheck.problems(legalCase, scraped, today);
         if (!problems.isEmpty()) {
             rejected.add(new Rejected(scraped.cnr(), problems));
-            return;   // stored case untouched: it stays due and is checked again
+            return null;   // stored case untouched: it stays due and is checked again
         }
         for (FieldChange change : CaseChangeDetector.detect(legalCase, scraped)) {
             caseHistoryRepository.save(CaseHistory.builder().legalCase(legalCase).fieldChanged(change.field().name())
@@ -166,19 +179,21 @@ public class RefreshService {
             changes.add(new Change(legalCase.getCnr(), legalCase.getCaseTitle(), change.field(), change.oldValue(), change.newValue()));
         }
         caseMapper.mapScrapedCaseToLegalCase(scraped, legalCase, now);
+        return legalCase;
     }
 
     /**
      * A CNR this lawyer isn't linked to yet: a newly registered case. Reuse the stored case if
-     * another lawyer brought it in, and link it as tracked.
+     * another lawyer brought it in, and link it as tracked. Returns the saved case, or null if it
+     * was rejected.
      */
-    private void addNewCase(Lawyer lawyer, ScrapedCase scraped, LocalDate today, Instant now,
+    private LegalCase addNewCase(Lawyer lawyer, ScrapedCase scraped, LocalDate today, Instant now,
                             List<CaseRef> newCases, List<Rejected> rejected) {
         LegalCase legalCase = legalCaseRepository.findByCnr(scraped.cnr()).orElseGet(LegalCase::new);
         List<String> problems = CaseSanityCheck.problems(legalCase, scraped, today);
         if (!problems.isEmpty()) {
             rejected.add(new Rejected(scraped.cnr(), problems));
-            return;
+            return null;
         }
         caseMapper.mapScrapedCaseToLegalCase(scraped, legalCase, now);
         legalCase = legalCaseRepository.save(legalCase);
@@ -187,6 +202,7 @@ public class RefreshService {
             lawyerRepository.addCourtComplex(lawyer.getId(), scraped.courtComplexCode());   // no-op if already listed
         }
         newCases.add(new CaseRef(legalCase.getCnr(), legalCase.getCaseTitle(), legalCase.getNextHearingDate()));
+        return legalCase;
     }
 
     /**

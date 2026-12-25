@@ -8,6 +8,7 @@ import org.example.domain.entity.LegalCase;
 import org.example.domain.repository.LawyerCaseRepository;
 import org.example.domain.repository.LawyerRepository;
 import org.example.domain.repository.LegalCaseRepository;
+import org.example.service.jobs.UncheckedCaseResolver;
 import org.example.service.scraper.ScrapeFailedException;
 import org.example.service.scraper.ScrapeFailedException.Reason;
 import org.example.service.scraper.ScrapedCase;
@@ -41,7 +42,7 @@ class OnboardingServiceTest {
     private static final AppProperties PROPERTIES = new AppProperties(
             new AppProperties.Coverage("Haryana", "Gurugram", List.of("1140024", "1140025", "1140026")),
             new AppProperties.Scraper("python", ".", Duration.ofMinutes(1)),
-            new AppProperties.Admin("token"));
+            new AppProperties.Admin("token"), null);
 
     /** 12 Dec 2026, 19:30 IST: every timestamp onboarding writes comes from this clock. */
     private static final Instant NOW = Instant.parse("2026-12-12T14:00:00Z");
@@ -64,7 +65,8 @@ class OnboardingServiceTest {
     };
 
     private OnboardingService service(ScraperClient scraper) {
-        return new OnboardingService(lawyers, cases, links, scraper, new CaseMapper(objectMapper), PROPERTIES,
+        return new OnboardingService(lawyers, cases, links, scraper, new CaseMapper(objectMapper),
+                mock(UncheckedCaseResolver.class), PROPERTIES,
                 mock(PlatformTransactionManager.class), Clock.fixed(NOW, ZoneOffset.UTC));
     }
 

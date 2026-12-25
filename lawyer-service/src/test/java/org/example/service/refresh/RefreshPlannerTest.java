@@ -1,10 +1,14 @@
 package org.example.service.refresh;
 
+import org.example.constants.RefreshConstants;
+import org.example.constants.TimeConstants;
 import org.example.domain.entity.Lawyer;
 import org.example.domain.entity.LegalCase;
 import org.example.domain.entity.enums.CaseStatus;
 import org.junit.jupiter.api.Test;
 
+import java.time.Duration;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.UUID;
@@ -15,6 +19,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 class RefreshPlannerTest {
 
     private static final LocalDate TODAY = LocalDate.of(2026, 12, 24);
+    private static final Instant NOW = TODAY.atTime(22, 30).atZone(TimeConstants.INDIA).toInstant();
     private static final String DISTRICT_COURT = "1140024";
     private static final String SOHNA = "1140025";
 
@@ -71,6 +76,11 @@ class RefreshPlannerTest {
 
     // ---- the plan -----------------------------------------------------------------------------
 
+    /** Tonight's plan: due by today, nothing untracked, nothing read in the last hour. */
+    private static RefreshPlan plan(List<LegalCase> tracked, LocalDate today) {
+        return RefreshPlanner.plan(YASHDEEP, tracked, List.of(), today, today, NOW.minus(RefreshConstants.RECHECK_AFTER));
+    }
+
     @Test
     void searchesOnlyComplexesWithDueCasesAndSkipsTheRestThere() {
         List<LegalCase> tracked = List.of(
@@ -79,7 +89,7 @@ class RefreshPlannerTest {
                 pending("HRGRA00004132026", "2027-01-15", SOHNA),            // not due, same complex → skip
                 pending("HRGR020025732025", "2027-01-18", DISTRICT_COURT));  // not due, other complex → not searched
 
-        RefreshPlan plan = RefreshPlanner.plan(YASHDEEP, tracked, TODAY);
+        RefreshPlan plan = plan(tracked, TODAY);
 
         assertThat(plan.dueCases()).extracting(RefreshPlan.DueCase::cnr)
                 .containsExactly("HRGRA00005482025", "HRGRA10015552025");
@@ -91,7 +101,7 @@ class RefreshPlannerTest {
 
     @Test
     void dueCasesInTwoComplexesSearchBoth() {
-        RefreshPlan plan = RefreshPlanner.plan(YASHDEEP, List.of(
+        RefreshPlan plan = plan(List.of(
                 pending("HRGRA00005482025", "2026-12-20", SOHNA),
                 pending("HRGR020025732025", "2026-12-24", DISTRICT_COURT)), TODAY);
 
@@ -103,7 +113,7 @@ class RefreshPlannerTest {
 
     @Test
     void noDueCasesMeansNothingToSearch() {
-        RefreshPlan plan = RefreshPlanner.plan(YASHDEEP, List.of(pending("HRGRA00004132026", "2027-01-15", SOHNA)), TODAY);
+        RefreshPlan plan = plan(List.of(pending("HRGRA00004132026", "2027-01-15", SOHNA)), TODAY);
 
         assertThat(plan.hasDueCases()).isFalse();
         assertThat(plan.complexesToSearch()).isEmpty();
@@ -113,7 +123,7 @@ class RefreshPlannerTest {
 
     @Test
     void aDueCaseWithAnUnknownComplexSearchesAllTheLawyersComplexes() {
-        RefreshPlan plan = RefreshPlanner.plan(YASHDEEP, List.of(
+        RefreshPlan plan = plan(List.of(
                 pending("HRGRA00005482025", "2026-12-23", null),
                 pending("HRGRA00004132026", "2027-01-15", null)), TODAY);
 
@@ -123,11 +133,55 @@ class RefreshPlannerTest {
 
     @Test
     void aClosedCaseIsNeitherDueNorOpened() {
-        RefreshPlan plan = RefreshPlanner.plan(YASHDEEP, List.of(
+        RefreshPlan plan = plan(List.of(
                 pending("HRGRA00005482025", "2026-12-23", SOHNA),
                 legalCase("HRGRA00000000005", "2026-12-20", CaseStatus.DISPOSED, SOHNA)), TODAY);
 
         assertThat(plan.dueCases()).extracting(RefreshPlan.DueCase::cnr).containsExactly("HRGRA00005482025");
         assertThat(plan.skipDetails()).containsExactly("HRGRA00000000005");
+    }
+
+    // ---- LA-11: untracked cases, the one-hour re-check, the morning cut-off --------------------
+
+    @Test
+    void anUntrackedCaseIsListedButNeverOpened() {
+        RefreshPlan plan = RefreshPlanner.plan(YASHDEEP, List.of(pending("HRGRA00005482025", "2026-12-23", SOHNA)),
+                List.of(pending("HRGRA00000000099", "2026-12-20", SOHNA)),   // untracked, even though its date passed
+                TODAY, TODAY, NOW.minus(RefreshConstants.RECHECK_AFTER));
+
+        assertThat(plan.dueCases()).extracting(RefreshPlan.DueCase::cnr).containsExactly("HRGRA00005482025");
+        assertThat(plan.skipDetails()).containsExactly("HRGRA00000000099");
+    }
+
+    @Test
+    void aSharedCaseReadInTheLastHourIsNotOpenedAgain() {
+        LegalCase readByAnotherLawyersJob = pending("HRGRA00005482025", "2026-12-23", SOHNA);
+        readByAnotherLawyersJob.setLastCheckedAt(NOW.minus(Duration.ofMinutes(10)));
+        LegalCase readYesterday = pending("HRGRA10015552025", "2026-12-23", SOHNA);
+        readYesterday.setLastCheckedAt(NOW.minus(Duration.ofDays(1)));
+
+        RefreshPlan plan = plan(List.of(readByAnotherLawyersJob, readYesterday), TODAY);
+
+        assertThat(plan.dueCases()).extracting(RefreshPlan.DueCase::cnr).containsExactly("HRGRA10015552025");
+        assertThat(plan.skipDetails()).containsExactly("HRGRA00005482025");
+    }
+
+    @Test
+    void ifEveryDueCaseWasJustReadThereIsNothingToSearch() {   // no browser, no CAPTCHA for this lawyer
+        LegalCase justRead = pending("HRGRA00005482025", "2026-12-23", SOHNA);
+        justRead.setLastCheckedAt(NOW.minus(Duration.ofMinutes(5)));
+
+        assertThat(plan(List.of(justRead), TODAY).hasDueCases()).isFalse();
+    }
+
+    @Test
+    void theMorningRunLeavesTodaysHearingsAlone() {   // they haven't happened yet
+        List<LegalCase> tracked = List.of(pending("HRGRA00005482025", "2026-12-23", SOHNA),
+                pending("HRGRA10015552025", "2026-12-24", SOHNA));
+
+        RefreshPlan plan = RefreshPlanner.plan(YASHDEEP, tracked, List.of(), TODAY, TODAY.minusDays(1),
+                NOW.minus(RefreshConstants.RECHECK_AFTER));
+
+        assertThat(plan.dueCases()).extracting(RefreshPlan.DueCase::cnr).containsExactly("HRGRA00005482025");
     }
 }

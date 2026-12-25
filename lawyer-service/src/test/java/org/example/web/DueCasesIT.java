@@ -55,7 +55,7 @@ class DueCasesIT extends AbstractIntegrationTest {
         link(yashdeep, legalCase("HRGRA00000000001", "2026-12-23", "PENDING", SOHNA), true);           // A yesterday → due
         link(yashdeep, legalCase("HRGRA00000000002", "2026-12-24", "PENDING", SOHNA), true);           // B today → due
         link(yashdeep, legalCase("HRGRA00000000003", "2026-12-25", "PENDING", SOHNA), true);           // C tomorrow → skip
-        link(yashdeep, legalCase("HRGRA00000000004", "2026-12-20", "PENDING", SOHNA), false);          // D untracked → ignored
+        link(yashdeep, legalCase("HRGRA00000000004", "2026-12-20", "PENDING", SOHNA), false);          // D untracked → not due, never opened (LA-11)
         link(yashdeep, legalCase("HRGRA00000000005", "2026-12-20", "DISPOSED", SOHNA), true);          // E closed → skip
         link(other, legalCase("HRGRA00000000006", "2026-12-20", "PENDING", SOHNA), true);              // F another lawyer's
         link(yashdeep, legalCase("HRGRA00000000007", null, "PENDING", SOHNA), true);                   // G no date → skip
@@ -66,7 +66,7 @@ class DueCasesIT extends AbstractIntegrationTest {
                 .andExpect(jsonPath("$.today").value("2026-12-24"))
                 .andExpect(jsonPath("$.dueCases[*].cnr").value(contains("HRGRA00000000001", "HRGRA00000000002")))
                 .andExpect(jsonPath("$.complexesToSearch").value(contains(SOHNA)))
-                .andExpect(jsonPath("$.skipDetails").value(contains("HRGRA00000000003", "HRGRA00000000005", "HRGRA00000000007")))
+                .andExpect(jsonPath("$.skipDetails").value(contains("HRGRA00000000003", "HRGRA00000000004", "HRGRA00000000005", "HRGRA00000000007")))
                 .andExpect(jsonPath("$.oldestDueDate").value("2026-12-23"));
     }
 

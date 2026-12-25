@@ -78,7 +78,8 @@ class CaseMapperTest {
 
         assertThat(stored.getNextHearingDate()).isEqualTo(LocalDate.of(2026, 12, 4));   // kept
         assertThat(stored.getHearingCount()).isEqualTo(8);
-        assertThat(stored.getLastCheckedAt()).isEqualTo(now.plus(Duration.ofDays(1)));
+        assertThat(stored.getLastCheckedAt()).isEqualTo(now);   // dates weren't read, so not "checked"
+        assertThat(stored.getUpdatedAt()).isEqualTo(now.plus(Duration.ofDays(1)));
         assertThat(stored.getCreatedAt()).isEqualTo(now);                                // not reset
     }
 
