@@ -36,6 +36,18 @@ app:
     script-dir: ${SCRAPER_DIR:../scrapping-service/scrapper}
     timeout: 20m      # per court complex, including the time a human takes for the CAPTCHA
 
+  # LA-11: the two scheduled refreshes, in Indian time. The worker runs inside this app, so the
+  # machine running it needs a screen and someone to type the CAPTCHAs during these windows.
+  jobs:
+    enabled: ${JOBS_ENABLED:true}
+    night:              # after the day's hearings: every case with a hearing today or earlier
+      start: "22:00"
+      length: 2h        # no new job starts after midnight
+    morning:            # catch-up before court: hearings before today that are still not updated
+      start: "08:00"
+      length: 90m       # until 09:30; then the "couldn't check" report is built
+    keep: 30d           # finished jobs older than this are deleted
+
   admin:
     # Callers send it as "Authorization: Bearer <token>" on /v1/admin requests. Empty = admin API disabled.
     token: ${ADMIN_TOKEN:}

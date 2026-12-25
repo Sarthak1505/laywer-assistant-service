@@ -32,7 +32,7 @@ class PythonScraperClientTest {
         AppProperties properties = new AppProperties(
                 new AppProperties.Coverage("Haryana", "Gurugram", List.of()),
                 new AppProperties.Scraper("/bin/sh", scriptDir.toString(), timeout),
-                new AppProperties.Admin(""));
+                new AppProperties.Admin(""), null);
         return new PythonScraperClient(properties, Jackson2ObjectMapperBuilder.json().build());
     }
 
@@ -115,7 +115,7 @@ class PythonScraperClientTest {
         AppProperties properties = new AppProperties(
                 new AppProperties.Coverage("Haryana", "Gurugram", List.of()),
                 new AppProperties.Scraper("/no/such/python", scriptDir.toString(), Duration.ofSeconds(5)),
-                new AppProperties.Admin(""));
+                new AppProperties.Admin(""), null);
         PythonScraperClient broken = new PythonScraperClient(properties, Jackson2ObjectMapperBuilder.json().build());
         assertThatThrownBy(() -> broken.scrapeByBarNumber("Haryana", "Gurugram", List.of("1140025"), "PH/2624/2024"))
                 .isInstanceOfSatisfying(ScrapeFailedException.class, e -> assertThat(e.reason()).isEqualTo(Reason.NOT_STARTED));
@@ -137,7 +137,7 @@ class PythonScraperClientTest {
                 new AppProperties.Coverage("Haryana", "Gurugram", List.of()),
                 new AppProperties.Scraper(appDir.relativize(fakePython).toString(),
                         appDir.relativize(scripts).toString(), Duration.ofSeconds(10)),
-                new AppProperties.Admin(""));
+                new AppProperties.Admin(""), null);
         PythonScraperClient relative = new PythonScraperClient(properties, Jackson2ObjectMapperBuilder.json().build());
 
         assertThat(relative.scrapeByBarNumber("Haryana", "Gurugram", List.of("1140025"), "PH/2624/2024")).isEmpty();

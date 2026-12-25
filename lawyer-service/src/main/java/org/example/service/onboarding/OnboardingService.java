@@ -7,6 +7,7 @@ import org.example.domain.entity.LegalCase;
 import org.example.domain.repository.LawyerCaseRepository;
 import org.example.domain.repository.LawyerRepository;
 import org.example.domain.repository.LegalCaseRepository;
+import org.example.service.jobs.UncheckedCaseResolver;
 import org.example.service.onboarding.OnboardingResult.CaseSummary;
 import org.example.service.scraper.ScrapedCase;
 import org.example.service.scraper.ScraperClient;
@@ -39,18 +40,21 @@ public class OnboardingService {
     private final LawyerCaseRepository lawyerCaseRepository;
     private final ScraperClient scraper;
     private final CaseMapper caseMapper;
+    private final UncheckedCaseResolver uncheckedResolver;
     private final AppProperties.Coverage coverage;
     private final TransactionTemplate transactions;
     private final Clock clock;
 
     public OnboardingService(LawyerRepository lawyerRepository, LegalCaseRepository legalCaseRepository, LawyerCaseRepository lawyerCaseRepository,
-                             ScraperClient scraper, CaseMapper caseMapper, AppProperties properties,
+                             ScraperClient scraper, CaseMapper caseMapper, UncheckedCaseResolver uncheckedResolver,
+                             AppProperties properties,
                              PlatformTransactionManager transactionManager, Clock clock) {
         this.lawyerRepository = lawyerRepository;
         this.legalCaseRepository = legalCaseRepository;
         this.lawyerCaseRepository = lawyerCaseRepository;
         this.scraper = scraper;
         this.caseMapper = caseMapper;
+        this.uncheckedResolver = uncheckedResolver;
         this.coverage = properties.coverage();
         this.transactions = new TransactionTemplate(transactionManager);
         this.clock = clock;
@@ -113,11 +117,15 @@ public class OnboardingService {
         }));
 
         List<CaseSummary> summaries = new ArrayList<>();
+        List<LegalCase> readCases = new ArrayList<>();
         for (ScrapedCase scraped : byCnr.values()) {
             // A case is stored once: if another lawyer on the same case was onboarded first, reuse it
             LegalCase legalCase = legalCaseRepository.findByCnr(scraped.cnr()).orElseGet(LegalCase::new);
             caseMapper.mapScrapedCaseToLegalCase(scraped, legalCase, now);
             legalCase = legalCaseRepository.save(legalCase);
+            if (scraped.detailsFetched()) {
+                readCases.add(legalCase);
+            }
 
             if (!lawyerCaseRepository.existsByLawyerIdAndLegalCaseId(lawyer.getId(), legalCase.getId())) {
                 lawyerCaseRepository.save(LawyerCase.builder().lawyer(lawyer).legalCase(legalCase).addedAt(now).build());
@@ -126,6 +134,8 @@ public class OnboardingService {
                     legalCase.getNextHearingDate(), legalCase.getCourtName()));
         }
 
+        // A shared case may be on another lawyer's morning report: keep that report true
+        uncheckedResolver.casesRead(readCases, now);
         lawyer.setTotalCasesTracked(summaries.size());   // saved at commit: the entity is managed
         LOGGER.info("Onboarded {} ({}): {} case(s) in complexes {}",
                 lawyer.getName(), barNumber, summaries.size(), lawyer.getCourtComplexCodes());

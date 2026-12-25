@@ -58,6 +58,9 @@ public class CaseMapper {
             legalCase.setOrderCount(orZero(scraped.orderCount()));
             // Kept for change detection: the next refresh compares against exactly what was seen
             legalCase.setLastScrapedData(objectMapper.convertValue(scraped, MAP));
+            // "Checked" = its dates were read. A list-only record says nothing about dates, so it
+            // must not count (LA-11: the one-hour re-check rule and the morning report rely on it).
+            legalCase.setLastCheckedAt(now);
         }
 
         // NOT NULL columns. Needed because @Builder.Default values are not set by `new LegalCase()`.
@@ -65,7 +68,6 @@ public class CaseMapper {
         if (legalCase.getOrderCount() == null) legalCase.setOrderCount(0);
         if (legalCase.getCaseStatus() == null) legalCase.setCaseStatus(CaseStatus.UNKNOWN);
 
-        legalCase.setLastCheckedAt(now);
         if (legalCase.getCreatedAt() == null) legalCase.setCreatedAt(now);
         legalCase.setUpdatedAt(now);
     }
