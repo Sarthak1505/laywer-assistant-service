@@ -23,11 +23,13 @@ import java.time.LocalDate;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 
 /**
  * The one worker (LA-11). Every 30 seconds: start a scheduled run if its window has opened,
- * expire jobs whose window closed, build the morning report after 09:30, then refresh ready
- * lawyers one at a time. One browser at a time: polite to eCourts, one CAPTCHA on screen.
+ * expire jobs whose window closed, build the morning report after 09:30, then run ready jobs
+ * one at a time: date refreshes and the Sunday discovery (LA-12). One browser at a time: polite
+ * to eCourts, one CAPTCHA on screen.
  *
  * Runs only while @EnableScheduling is on (config/SchedulingConfig, app.jobs.enabled).
  */
@@ -123,11 +125,23 @@ public class JobWorker {
     }
 
     private EnqueueResult enqueue(RunType runType, LocalDate runDate, Instant deadline, Instant now) {
+        if (runType == RunType.DISCOVERY) {
+            return enqueueDiscovery(runDate, deadline, now);
+        }
         List<LawyerDueSummary> due = planner.lawyersWithDueCases(JobSchedule.dueBy(runType, runDate));
         int added = queue.enqueue(runType, runDate, deadline, due, now);
         LOGGER.info("{} run for {}: {} lawyer(s) due, {} job(s) added, no new job after {}",
                 runType, runDate, due.size(), added, deadline);
         return new EnqueueResult(runType, runDate, due.size(), added, deadline);
+    }
+
+    /** Sunday: every active lawyer, all their courts (lawyersDue = how many lawyers were picked). */
+    private EnqueueResult enqueueDiscovery(LocalDate runDate, Instant deadline, Instant now) {
+        List<UUID> lawyers = planner.lawyersForDiscovery();
+        int added = queue.enqueueDiscovery(runDate, deadline, lawyers, null, now);
+        LOGGER.info("DISCOVERY run for {}: {} lawyer(s), {} job(s) added, no new job after {}",
+                runDate, lawyers.size(), added, deadline);
+        return new EnqueueResult(RunType.DISCOVERY, runDate, lawyers.size(), added, deadline);
     }
 
     private void buildFinishedMorningReports(Instant now) {
@@ -140,11 +154,12 @@ public class JobWorker {
     }
 
     private void run(ScrapeJob job) {
-        LocalDate dueBy = JobSchedule.dueBy(job.getRunType(), job.getRunDate());
-        LOGGER.info("Job {}: refreshing lawyer {} ({} run, attempt {})", job.getId(), job.getLawyerId(),
+        LOGGER.info("Job {}: lawyer {} ({} run, attempt {})", job.getId(), job.getLawyerId(),
                 job.getRunType(), job.getAttempts());
         try {
-            RefreshResult result = refreshService.refresh(job.getLawyerId(), dueBy);
+            RefreshResult result = job.getRunType() == RunType.DISCOVERY
+                    ? refreshService.discover(job.getLawyerId(), job.getCourtComplexCodes())
+                    : refreshService.refresh(job.getLawyerId(), JobSchedule.dueBy(job.getRunType(), job.getRunDate()));
             queue.complete(job.getId(), summary(result), Instant.now(clock));
         } catch (ScrapeFailedException e) {
             failed(job, e.reason(), e.getMessage());

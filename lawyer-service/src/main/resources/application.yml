@@ -46,6 +46,10 @@ app:
     morning:            # catch-up before court: hearings before today that are still not updated
       start: "08:00"
       length: 90m       # until 09:30; then the "couldn't check" report is built
+    discovery:          # LA-12: once a week, all of each lawyer's courts, for new cases
+      day: SUNDAY       # courts are closed: eCourts is quiet, and new cases show from Monday
+      start: "11:00"
+      length: 3h        # ~20 lawyers x up to 3 courts = up to ~60 CAPTCHAs
     keep: 30d           # finished jobs older than this are deleted
 
   admin:

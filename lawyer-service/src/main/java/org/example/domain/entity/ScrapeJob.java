@@ -13,6 +13,7 @@ import org.hibernate.type.SqlTypes;
 
 import java.time.Instant;
 import java.time.LocalDate;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
@@ -60,4 +61,7 @@ public class ScrapeJob {
     private Instant startedAt;
     @Column(name = "finished_at")
     private Instant finishedAt;
+    /** DISCOVERY only: the courts to search; null = all of the lawyer's courts (V6). */
+    @Column(name = "court_complex_codes", columnDefinition = "text[]")
+    private List<String> courtComplexCodes;
 }

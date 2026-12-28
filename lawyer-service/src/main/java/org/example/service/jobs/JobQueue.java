@@ -20,6 +20,12 @@ public interface JobQueue {
     /** One PENDING job per lawyer, unless they already have an open one. Returns how many were added. */
     int enqueue(RunType runType, LocalDate runDate, Instant deadline, List<LawyerDueSummary> lawyers, Instant now);
 
+    /**
+     * Discovery jobs (LA-12), one per lawyer unless they already have an open discovery job.
+     * {@code courtComplexCodes} null = each lawyer's courts as they are when the job runs.
+     */
+    int enqueueDiscovery(LocalDate runDate, Instant deadline, List<UUID> lawyerIds, List<String> courtComplexCodes, Instant now);
+
     /** Takes the next ready job (most overdue first) and marks it RUNNING; empty if none is ready. */
     Optional<ScrapeJob> claimNext(Instant now);
 

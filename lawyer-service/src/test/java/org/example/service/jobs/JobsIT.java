@@ -27,6 +27,7 @@ import static org.hamcrest.Matchers.hasSize;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anySet;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -371,6 +372,63 @@ class JobsIT extends AbstractIntegrationTest {
 
     private boolean resolved(UUID caseId) {
         return jdbc.queryForObject("SELECT resolved_at IS NOT NULL FROM unchecked_cases WHERE case_id = ?", Boolean.class, caseId);
+    }
+
+    // ---- the Sunday discovery (LA-12) ---------------------------------------------------------
+
+    @Test
+    void theSundayRunQueuesEveryActiveLawyerWithoutBlockingTheirDateRefresh() {
+        LocalDate sunday = LocalDate.of(2026, 12, 27);
+        UUID active = lawyer("Active Advocate", "PH/1/2020");
+        UUID paused = lawyer("Paused Advocate", "PH/2/2020");
+        jdbc.update("UPDATE lawyers SET is_active = false WHERE id = ?", paused);
+
+        worker.prepare(ist(sunday, 11, 0));
+        worker.prepare(ist(sunday, 11, 1));   // the next tick adds nothing
+
+        assertThat(jdbc.queryForList("SELECT lawyer_id FROM scrape_jobs WHERE run_type = 'DISCOVERY'", UUID.class))
+                .containsExactly(active);
+        assertThat(job(active)).containsEntry("deadline", java.sql.Timestamp.from(ist(sunday, 14, 0)));
+        // the same lawyer can still get tonight's date refresh while discovery is open
+        assertThat(queue.enqueue(RunType.NIGHT, sunday, ist(sunday.plusDays(1), 0, 0), List.of(
+                new org.example.domain.repository.LawyerDueSummary(active, "Active Advocate", 1, sunday)), ist(sunday, 11, 2)))
+                .isEqualTo(1);
+    }
+
+    @Test
+    void aDiscoveryJobSearchesEveryCourtAndOpensOnlyNewCases() {
+        UUID lawyer = lawyer("Yashdeep Sharma", "PH/2624/2024");
+        jdbc.update("UPDATE lawyers SET court_complex_codes = ARRAY['1140024','1140025'] WHERE id = ?", lawyer);
+        link(lawyer, storedCase("HRGRA00004132026", "2027-01-15"));   // known, nothing due
+        worker.enqueueNow(RunType.DISCOVERY);
+        eCourtsShows(ScrapedCases.listOnly("HRGRA00004132026", SOHNA),
+                ScrapedCases.detail("HRGR020099992026", "1140024", null, "2027-02-01", "Appearance", 1, 0));
+
+        worker.processReadyJobs();
+
+        verify(scraper).scrapeByBarNumber("Haryana", "Gurugram", List.of("1140024", SOHNA), "PH/2624/2024",
+                java.util.Set.of("HRGRA00004132026"));
+        assertThat(job(lawyer)).containsEntry("status", "DONE");
+        assertThat(jdbc.queryForObject("SELECT result->>'newCases' FROM scrape_jobs WHERE lawyer_id = ?", String.class, lawyer))
+                .isEqualTo("1");
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM lawyer_cases lc JOIN legal_cases c ON c.id = lc.case_id "
+                + "WHERE lc.lawyer_id = ? AND c.cnr = 'HRGR020099992026' AND lc.tracked", Integer.class, lawyer)).isEqualTo(1);
+        assertThat(jdbc.queryForList("SELECT court_complex_code FROM lawyer_complex_searches WHERE lawyer_id = ? "
+                + "ORDER BY court_complex_code", String.class, lawyer)).containsExactly("1140024", SOHNA);
+    }
+
+    @Test
+    void aFailedDiscoveryDoesNotChangeTheMorningReportsReason() throws Exception {
+        UUID lawyer = lawyer("Ours Advocate", "PH/2/2020");
+        link(lawyer, storedCase("HRGRA00000000002", "2026-12-23"));
+        queue.enqueueDiscovery(TODAY, NOON.plusSeconds(3600), List.of(lawyer), null, NOON);
+        eCourtsFails(Reason.SITE_UNAVAILABLE);
+        worker.processReadyJobs();   // discovery failed with eCourts down; no date refresh ran
+
+        reportService.build(TODAY, NOON);
+
+        // the date refresh never ran: that's on our side, not "eCourts was unavailable"
+        assertThat(jdbc.queryForObject("SELECT reason FROM unchecked_cases", String.class)).isEqualTo("NOT_FETCHED");
     }
 
     // ---- the admin API ------------------------------------------------------------------------

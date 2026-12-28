@@ -24,8 +24,8 @@ import java.util.UUID;
 import java.util.stream.Collectors;
 
 /**
- * Decides which cases are due and what a refresh should search (LA-9). Reads only; scraping and
- * saving changes is LA-10, the night and morning runs LA-11.
+ * Decides which cases are due and what a refresh should search (LA-9), and what the weekly
+ * discovery searches (LA-12). Reads only; scraping and saving changes is LA-10, the runs LA-11.
  */
 @Service
 public class RefreshPlanner {
@@ -50,6 +50,21 @@ public class RefreshPlanner {
         return lawyerCaseRepository.findLawyersWithDueCases(dueBy, checkedBefore(), CaseConstants.CLOSED_STATUSES);
     }
 
+    /** Every active lawyer, oldest first: the Sunday discovery run searches them all. */
+    public List<UUID> lawyersForDiscovery() {
+        return lawyerRepository.findActiveIds();
+    }
+
+    /**
+     * One lawyer's discovery plan: search {@code courtComplexCodes} (null = all the lawyer's
+     * courts) even with nothing due, so new cases there are found.
+     */
+    public RefreshPlan discoveryPlanFor(UUID lawyerId, List<String> courtComplexCodes) {
+        Lawyer lawyer = lawyerRepository.findById(lawyerId).orElseThrow(() -> new LawyerNotFoundException(lawyerId));
+        Map<Boolean, List<LegalCase>> byTracked = trackedAndUntracked(lawyerId);
+        return discoveryPlan(lawyer, byTracked.get(true), byTracked.get(false), today(), courtComplexCodes, checkedBefore());
+    }
+
     /** One lawyer's plan for tonight. */
     public RefreshPlan planFor(UUID lawyerId) {
         return planFor(lawyerId, today());
@@ -58,10 +73,15 @@ public class RefreshPlanner {
     /** One lawyer's plan for a run whose cases are due by {@code dueBy}. Loads that lawyer's links (one query). */
     public RefreshPlan planFor(UUID lawyerId, LocalDate dueBy) {
         Lawyer lawyer = lawyerRepository.findById(lawyerId).orElseThrow(() -> new LawyerNotFoundException(lawyerId));
-        Map<Boolean, List<LegalCase>> byTracked = lawyerCaseRepository.findAllWithCase(lawyerId).stream()
+        Map<Boolean, List<LegalCase>> byTracked = trackedAndUntracked(lawyerId);
+        return plan(lawyer, byTracked.get(true), byTracked.get(false), today(), dueBy, checkedBefore());
+    }
+
+    /** The lawyer's cases (one query), split into tracked (true) and untracked (false). */
+    private Map<Boolean, List<LegalCase>> trackedAndUntracked(UUID lawyerId) {
+        return lawyerCaseRepository.findAllWithCase(lawyerId).stream()
                 .collect(Collectors.partitioningBy(link -> Boolean.TRUE.equals(link.getTracked()),
                         Collectors.mapping(LawyerCase::getLegalCase, Collectors.toList())));
-        return plan(lawyer, byTracked.get(true), byTracked.get(false), today(), dueBy, checkedBefore());
     }
 
     /**
@@ -69,7 +89,7 @@ public class RefreshPlanner {
      * may now show a new date. "On or before", not "on": if eCourts isn't updated tonight, the case
      * stays due tomorrow instead of being forgotten.
      * A case without a next date is not due daily (it would cost a CAPTCHA every evening);
-     * the weekly discovery run sees it.
+     * the Sunday discovery run lists it (LA-12).
      */
     static boolean isDue(LegalCase legalCase, LocalDate dueBy) {
         return legalCase.getNextHearingDate() != null
@@ -93,6 +113,30 @@ public class RefreshPlanner {
                             LocalDate today, LocalDate dueBy, Instant checkedBefore) {
         List<LegalCase> due = dueCases(trackedCases, dueBy, checkedBefore);
         Set<String> complexes = complexesToSearch(due, lawyer);
+        return build(lawyer, trackedCases, untrackedCases, today, due, complexes);
+    }
+
+    /**
+     * Discovery (LA-12), pure: search the given courts whatever is due. Every known case there is
+     * only listed, so the detail pages opened are the NEW cases, plus cases due tonight in those
+     * courts: their pages cost no extra CAPTCHA, the search happens anyway.
+     *
+     * @param courtComplexCodes the courts to search; null = all the lawyer's courts
+     */
+    static RefreshPlan discoveryPlan(Lawyer lawyer, List<LegalCase> trackedCases, List<LegalCase> untrackedCases,
+                                     LocalDate today, List<String> courtComplexCodes, Instant checkedBefore) {
+        List<String> requested = courtComplexCodes != null ? courtComplexCodes
+                : lawyer.getCourtComplexCodes() != null ? lawyer.getCourtComplexCodes() : List.of();
+        Set<String> complexes = new TreeSet<>(requested);
+        List<LegalCase> due = dueCases(trackedCases, today, checkedBefore).stream()
+                .filter(legalCase -> complexes.contains(legalCase.getCourtComplexCode()))
+                .toList();
+        return build(lawyer, trackedCases, untrackedCases, today, due, complexes);
+    }
+
+    /** Steps 3 and 4, shared by both plans: what to list without opening, and the priority. */
+    private static RefreshPlan build(Lawyer lawyer, List<LegalCase> trackedCases, List<LegalCase> untrackedCases,
+                                     LocalDate today, List<LegalCase> due, Set<String> complexes) {
         List<LegalCase> known = new ArrayList<>(trackedCases);
         known.addAll(untrackedCases);
         Set<String> skip = skipDetails(known, due, complexes);

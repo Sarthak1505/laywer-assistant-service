@@ -24,7 +24,7 @@ public class JobStatusService {
     public record JobView(UUID id, UUID lawyerId, String lawyerName, RunType runType, LocalDate runDate,
                           JobStatus status, int attempts, LocalDate priorityDate, Instant nextAttemptAt,
                           Instant deadline, String lastReason, String lastError, Map<String, Object> result,
-                          Instant createdAt, Instant startedAt, Instant finishedAt) {
+                          Instant createdAt, Instant startedAt, Instant finishedAt, List<String> courtComplexCodes) {
     }
 
     private final ScrapeJobRepository jobRepository;
@@ -46,6 +46,6 @@ public class JobStatusService {
         return jobs.stream().map(job -> new JobView(job.getId(), job.getLawyerId(), names.get(job.getLawyerId()),
                 job.getRunType(), job.getRunDate(), job.getStatus(), job.getAttempts(), job.getPriorityDate(),
                 job.getNextAttemptAt(), job.getDeadline(), job.getLastReason(), job.getLastError(), job.getResult(),
-                job.getCreatedAt(), job.getStartedAt(), job.getFinishedAt())).toList();
+                job.getCreatedAt(), job.getStartedAt(), job.getFinishedAt(), job.getCourtComplexCodes())).toList();
     }
 }

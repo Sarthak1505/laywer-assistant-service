@@ -3,8 +3,10 @@ package org.example.service.onboarding;
 import org.example.config.AppProperties;
 import org.example.domain.entity.Lawyer;
 import org.example.domain.entity.LawyerCase;
+import org.example.domain.entity.LawyerComplexSearch;
 import org.example.domain.entity.LegalCase;
 import org.example.domain.repository.LawyerCaseRepository;
+import org.example.domain.repository.LawyerComplexSearchRepository;
 import org.example.domain.repository.LawyerRepository;
 import org.example.domain.repository.LegalCaseRepository;
 import org.example.service.jobs.UncheckedCaseResolver;
@@ -21,6 +23,8 @@ import org.springframework.transaction.support.TransactionTemplate;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Collection;
+import java.util.LinkedHashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -38,6 +42,7 @@ public class OnboardingService {
     private final LawyerRepository lawyerRepository;
     private final LegalCaseRepository legalCaseRepository;
     private final LawyerCaseRepository lawyerCaseRepository;
+    private final LawyerComplexSearchRepository complexSearchRepository;
     private final ScraperClient scraper;
     private final CaseMapper caseMapper;
     private final UncheckedCaseResolver uncheckedResolver;
@@ -46,12 +51,13 @@ public class OnboardingService {
     private final Clock clock;
 
     public OnboardingService(LawyerRepository lawyerRepository, LegalCaseRepository legalCaseRepository, LawyerCaseRepository lawyerCaseRepository,
-                             ScraperClient scraper, CaseMapper caseMapper, UncheckedCaseResolver uncheckedResolver,
+                             LawyerComplexSearchRepository complexSearchRepository, ScraperClient scraper, CaseMapper caseMapper, UncheckedCaseResolver uncheckedResolver,
                              AppProperties properties,
                              PlatformTransactionManager transactionManager, Clock clock) {
         this.lawyerRepository = lawyerRepository;
         this.legalCaseRepository = legalCaseRepository;
         this.lawyerCaseRepository = lawyerCaseRepository;
+        this.complexSearchRepository = complexSearchRepository;
         this.scraper = scraper;
         this.caseMapper = caseMapper;
         this.uncheckedResolver = uncheckedResolver;
@@ -88,18 +94,12 @@ public class OnboardingService {
                                   Map<String, List<ScrapedCase>> casesByComplex) {
         Instant now = Instant.now(clock);   // an exact moment, stored in UTC; the same on any server
 
-        // Keep only the complexes where the lawyer actually has cases; if none, keep all that
-        // were searched, so the weekly discovery still looks there.
-        List<String> complexesWithCases = casesByComplex.entrySet().stream()
-                .filter(entry -> !entry.getValue().isEmpty())
-                .map(Map.Entry::getKey)
-                .toList();
         Lawyer lawyer = lawyerRepository.save(Lawyer.builder()
                 .name(request.name().trim())
                 .barNumber(barNumber)
                 .stateCode(coverage.state())
                 .district(coverage.district())
-                .courtComplexCodes(complexesWithCases.isEmpty() ? List.copyOf(casesByComplex.keySet()) : complexesWithCases)
+                .courtComplexCodes(trackedCourts(request, casesByComplex))
                 .whatsappNumber(request.whatsappNumber().trim())
                 .onboardedAt(now)
                 .lastRefreshedAt(now)
@@ -136,10 +136,35 @@ public class OnboardingService {
 
         // A shared case may be on another lawyer's morning report: keep that report true
         uncheckedResolver.casesRead(readCases, now);
+        recordSearches(lawyer, casesByComplex.keySet(), now);
         lawyer.setTotalCasesTracked(summaries.size());   // saved at commit: the entity is managed
         LOGGER.info("Onboarded {} ({}): {} case(s) in complexes {}",
                 lawyer.getName(), barNumber, summaries.size(), lawyer.getCourtComplexCodes());
         return new OnboardingResult(lawyer.getId(), lawyer.getName(), barNumber,
                 lawyer.getCourtComplexCodes(), summaries.size(), summaries);
+    }
+
+    /**
+     * The courts we search for this lawyer from now on (LA-12). The ones they named, if they did:
+     * their choice, even where nothing was found yet. Otherwise the ones where cases were found;
+     * if none were, all that were searched, so the Sunday discovery still looks there.
+     */
+    private static List<String> trackedCourts(OnboardingRequest request, Map<String, List<ScrapedCase>> casesByComplex) {
+        if (request.courtComplexCodes() != null && !request.courtComplexCodes().isEmpty()) {
+            return List.copyOf(new LinkedHashSet<>(request.courtComplexCodes()));
+        }
+        List<String> complexesWithCases = casesByComplex.entrySet().stream()
+                .filter(entry -> !entry.getValue().isEmpty())
+                .map(Map.Entry::getKey)
+                .toList();
+        return complexesWithCases.isEmpty() ? List.copyOf(casesByComplex.keySet()) : complexesWithCases;
+    }
+
+    /** Onboarding listed every case in these courts: that counts as a search (lawyer_complex_searches). */
+    private void recordSearches(Lawyer lawyer, Collection<String> complexes, Instant now) {
+        for (String complex : complexes) {
+            complexSearchRepository.save(LawyerComplexSearch.builder().lawyer(lawyer).courtComplexCode(complex)
+                    .lastSearchedAt(now).build());
+        }
     }
 }

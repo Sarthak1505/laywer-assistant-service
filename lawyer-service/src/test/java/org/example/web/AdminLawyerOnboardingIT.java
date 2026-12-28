@@ -79,6 +79,8 @@ class AdminLawyerOnboardingIT extends AbstractIntegrationTest {
         Map<String, Object> lawyer = jdbc.queryForMap(
                 "SELECT array_to_string(court_complex_codes, ',') AS codes, total_cases_tracked FROM lawyers");
         assertThat(lawyer).containsEntry("codes", SOHNA).containsEntry("total_cases_tracked", 2);
+        // every court searched counts as a search, so discovery knows when each was last looked at (LA-12)
+        assertThat(count("lawyer_complex_searches")).isEqualTo(3);
 
         Map<String, Object> legalCase = jdbc.queryForMap("""
                 SELECT next_hearing_date, case_status, array_to_string(petitioners, ',') AS petitioners,

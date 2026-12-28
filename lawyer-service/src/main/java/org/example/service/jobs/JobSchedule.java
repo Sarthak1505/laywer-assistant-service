@@ -11,7 +11,7 @@ import java.util.Map;
 import java.util.Optional;
 
 /**
- * When the night and morning runs happen (application.yml, app.jobs), in Indian time.
+ * When the night, morning and Sunday discovery runs happen (application.yml, app.jobs), in Indian time.
  * Pure arithmetic over the configured windows: no database, no clock of its own.
  */
 @Component
@@ -24,7 +24,8 @@ public class JobSchedule {
     private final Map<RunType, AppProperties.Window> windows;
 
     public JobSchedule(AppProperties properties) {
-        this.windows = Map.of(RunType.NIGHT, properties.jobs().night(), RunType.MORNING, properties.jobs().morning());
+        this.windows = Map.of(RunType.NIGHT, properties.jobs().night(), RunType.MORNING, properties.jobs().morning(),
+                RunType.DISCOVERY, properties.jobs().discovery());
     }
 
     /**
@@ -35,6 +36,9 @@ public class JobSchedule {
         LocalDate today = LocalDate.ofInstant(now, TimeConstants.INDIA);
         for (LocalDate day : new LocalDate[]{today, today.minusDays(1)}) {
             for (RunType runType : RunType.values()) {
+                if (!runsOn(runType, day)) {
+                    continue;
+                }
                 Instant start = start(runType, day);
                 Instant deadline = deadline(runType, day);
                 if (!now.isBefore(start) && now.isBefore(deadline)) {
@@ -43,6 +47,12 @@ public class JobSchedule {
             }
         }
         return Optional.empty();
+    }
+
+    /** A window with a weekday (discovery: Sunday) only opens on that day. */
+    private boolean runsOn(RunType runType, LocalDate day) {
+        AppProperties.Window window = windows.get(runType);
+        return window.day() == null || window.day() == day.getDayOfWeek();
     }
 
     public Instant start(RunType runType, LocalDate runDate) {
@@ -61,7 +71,8 @@ public class JobSchedule {
 
     /**
      * Which hearings a run checks. Night: today's and earlier. Morning: only before today, because
-     * today's hearings haven't happened yet, so eCourts can't have their new dates.
+     * today's hearings haven't happened yet, so eCourts can't have their new dates. Discovery: like
+     * the night, for due cases in the courts it searches anyway (their pages cost no extra CAPTCHA).
      */
     public static LocalDate dueBy(RunType runType, LocalDate runDate) {
         return runType == RunType.MORNING ? runDate.minusDays(1) : runDate;

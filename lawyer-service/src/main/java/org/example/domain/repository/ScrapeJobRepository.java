@@ -18,18 +18,23 @@ import java.util.UUID;
 public interface ScrapeJobRepository extends JpaRepository<ScrapeJob, UUID> {
 
     /**
-     * Adds a PENDING job unless the lawyer already has an open one (the partial unique index
-     * uq_scrape_jobs_open_per_lawyer). Returns 1 if added, 0 if not.
+     * Adds a PENDING job unless the lawyer already has an open one of the same kind (refresh or
+     * discovery: the partial unique index uq_scrape_jobs_open_per_lawyer). Returns 1 if added, 0 if not.
+     *
+     * @param courtComplexCodes comma-separated (discovery only), or null: a plain string binds
+     *                          the same way whether it is null or not, unlike a Java array
      */
     @Modifying
     @Query(value = """
             INSERT INTO scrape_jobs (lawyer_id, run_type, run_date, status, priority_date, attempts,
-                                     next_attempt_at, deadline, created_at)
-            VALUES (:lawyerId, :runType, :runDate, 'PENDING', :priorityDate, 0, :now, :deadline, :now)
-            ON CONFLICT (lawyer_id) WHERE status IN ('PENDING', 'RUNNING') DO NOTHING
+                                     next_attempt_at, deadline, created_at, court_complex_codes)
+            VALUES (:lawyerId, :runType, :runDate, 'PENDING', :priorityDate, 0, :now, :deadline, :now,
+                    string_to_array(CAST(:courtComplexCodes AS text), ','))
+            ON CONFLICT (lawyer_id, (run_type = 'DISCOVERY')) WHERE status IN ('PENDING', 'RUNNING') DO NOTHING
             """, nativeQuery = true)
     int enqueue(@Param("lawyerId") UUID lawyerId, @Param("runType") String runType, @Param("runDate") LocalDate runDate,
-                @Param("priorityDate") LocalDate priorityDate, @Param("now") Instant now, @Param("deadline") Instant deadline);
+                @Param("priorityDate") LocalDate priorityDate, @Param("courtComplexCodes") String courtComplexCodes,
+                @Param("now") Instant now, @Param("deadline") Instant deadline);
 
     /**
      * The next job to run: due now, window still open, most overdue first. Locks the row

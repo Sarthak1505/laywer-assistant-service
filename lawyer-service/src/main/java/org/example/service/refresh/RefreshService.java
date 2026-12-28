@@ -44,8 +44,8 @@ import java.util.stream.Collectors;
 /**
  * LA-10: refresh one lawyer. Runs tonight's plan (LA-9) through the scraper, then compares what
  * eCourts shows with what we stored: changed facts go to case_history, new cases are linked,
- * cases that disappeared are marked. Called by the job worker (LA-11) and by
- * POST /v1/admin/lawyers/{id}/refresh.
+ * cases that disappeared are marked. Called only by the job worker (LA-11, LA-12), so there
+ * is never a second browser.
  */
 @Service
 public class RefreshService {
@@ -89,8 +89,20 @@ public class RefreshService {
 
     /** A refresh of the cases due by {@code dueBy} (the morning catch-up passes yesterday). */
     public RefreshResult refresh(UUID lawyerId, LocalDate dueBy) {
-        RefreshPlan plan = planner.planFor(lawyerId, dueBy);   // loads the lawyer once; 404 if unknown
-        if (!plan.hasDueCases()) {
+        return run(planner.planFor(lawyerId, dueBy));   // loads the lawyer once; 404 if unknown
+    }
+
+    /**
+     * New-case discovery (LA-12): search {@code courtComplexCodes} (null = all the lawyer's courts)
+     * even if nothing is due. Same comparison and saving as a refresh: new cases are linked,
+     * cases that disappeared are marked missing.
+     */
+    public RefreshResult discover(UUID lawyerId, List<String> courtComplexCodes) {
+        return run(planner.discoveryPlanFor(lawyerId, courtComplexCodes));
+    }
+
+    private RefreshResult run(RefreshPlan plan) {
+        if (plan.complexesToSearch().isEmpty()) {
             return RefreshResult.nothingDue(plan, Instant.now(clock));   // no browser, no CAPTCHA
         }
 
@@ -197,10 +209,8 @@ public class RefreshService {
         }
         caseMapper.mapScrapedCaseToLegalCase(scraped, legalCase, now);
         legalCase = legalCaseRepository.save(legalCase);
+        // The lawyer's courts are their choice (LA-12): a case found here never adds a court
         lawyerCaseRepository.save(LawyerCase.builder().lawyer(lawyer).legalCase(legalCase).addedAt(now).build());
-        if (scraped.courtComplexCode() != null) {
-            lawyerRepository.addCourtComplex(lawyer.getId(), scraped.courtComplexCode());   // no-op if already listed
-        }
         newCases.add(new CaseRef(legalCase.getCnr(), legalCase.getCaseTitle(), legalCase.getNextHearingDate()));
         return legalCase;
     }
