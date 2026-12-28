@@ -18,16 +18,12 @@ spring:
     locations: classpath:db/migration
 
 app:
-  # Release 1.0 covers Gurugram district only. Onboarding searches every complex below
-  # and keeps the ones where the lawyer has cases. Later this list comes from a
-  # court_complexes table filled from eCourts.
+  # Release 1.0 covers Gurugram district only. Its court complexes (code + the name lawyers
+  # use) are the static map in constants/CourtComplexes.java; onboarding searches all of them
+  # unless the lawyer names theirs.
   coverage:
     state: Haryana
     district: Gurugram
-    court-complex-codes:
-      - "1140024"   # District Court, Gurugram
-      - "1140025"   # Judicial Complex, Sohna
-      - "1140026"   # Judicial Complex, Pataudi
 
   # How lawyer-service runs the Python scraper. Relative paths are resolved from the
   # directory the app is started in (lawyer-service/).

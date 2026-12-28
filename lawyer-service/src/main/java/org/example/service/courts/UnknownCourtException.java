@@ -1,9 +1,11 @@
 package org.example.service.courts;
 
-/** A court complex outside app.coverage (Gurugram for Release 1.0): 400, nothing is changed. */
+import org.example.constants.CourtComplexes;
+
+/** A court name we don't cover (Gurugram district for Release 1.0): 400, nothing is changed. */
 public class UnknownCourtException extends RuntimeException {
 
-    public UnknownCourtException(String courtComplexCode) {
-        super("Court complex " + courtComplexCode + " is not covered; covered: see app.coverage.court-complex-codes");
+    public UnknownCourtException(String courtName) {
+        super("Unknown court '" + courtName + "'; we cover: " + String.join(", ", new java.util.TreeSet<>(CourtComplexes.CODE_BY_NAME.keySet())));
     }
 }

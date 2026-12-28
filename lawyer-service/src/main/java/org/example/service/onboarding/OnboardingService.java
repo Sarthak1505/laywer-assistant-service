@@ -1,5 +1,7 @@
 package org.example.service.onboarding;
 
+import org.example.constants.CourtComplexes;
+
 import org.example.config.AppProperties;
 import org.example.domain.entity.Lawyer;
 import org.example.domain.entity.LawyerCase;
@@ -72,7 +74,7 @@ public class OnboardingService {
             throw new DuplicateLawyerException(barNumber);   // checked before spending any CAPTCHA
         }
         List<String> complexes = request.courtComplexCodes() == null || request.courtComplexCodes().isEmpty()
-                ? coverage.courtComplexCodes()
+                ? CourtComplexes.CODE_BY_NAME.values().stream().sorted().toList()
                 : request.courtComplexCodes();
 
         // 1. Scrape first, with NO database transaction open: this takes minutes (one CAPTCHA per

@@ -30,7 +30,7 @@ class PythonScraperClientTest {
     private PythonScraperClient client(String script, Duration timeout) throws IOException {
         Files.writeString(scriptDir.resolve("main.py"), script);
         AppProperties properties = new AppProperties(
-                new AppProperties.Coverage("Haryana", "Gurugram", List.of()),
+                new AppProperties.Coverage("Haryana", "Gurugram"),
                 new AppProperties.Scraper("/bin/sh", scriptDir.toString(), timeout),
                 new AppProperties.Admin(""), null);
         return new PythonScraperClient(properties, Jackson2ObjectMapperBuilder.json().build());
@@ -113,7 +113,7 @@ class PythonScraperClientTest {
     @Test
     void missingPythonIsNotStarted() {
         AppProperties properties = new AppProperties(
-                new AppProperties.Coverage("Haryana", "Gurugram", List.of()),
+                new AppProperties.Coverage("Haryana", "Gurugram"),
                 new AppProperties.Scraper("/no/such/python", scriptDir.toString(), Duration.ofSeconds(5)),
                 new AppProperties.Admin(""), null);
         PythonScraperClient broken = new PythonScraperClient(properties, Jackson2ObjectMapperBuilder.json().build());
@@ -134,7 +134,7 @@ class PythonScraperClientTest {
 
         Path appDir = Path.of("").toAbsolutePath();
         AppProperties properties = new AppProperties(
-                new AppProperties.Coverage("Haryana", "Gurugram", List.of()),
+                new AppProperties.Coverage("Haryana", "Gurugram"),
                 new AppProperties.Scraper(appDir.relativize(fakePython).toString(),
                         appDir.relativize(scripts).toString(), Duration.ofSeconds(10)),
                 new AppProperties.Admin(""), null);

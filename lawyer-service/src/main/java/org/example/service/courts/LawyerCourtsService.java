@@ -1,6 +1,6 @@
 package org.example.service.courts;
 
-import org.example.config.AppProperties;
+import org.example.constants.CourtComplexes;
 import org.example.domain.entity.Lawyer;
 import org.example.domain.entity.enums.RunType;
 import org.example.domain.repository.LawyerRepository;
@@ -17,6 +17,8 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
 import java.util.UUID;
 
 /**
@@ -32,15 +34,13 @@ public class LawyerCourtsService {
     private final LawyerRepository lawyerRepository;
     private final JobQueue queue;
     private final JobSchedule schedule;
-    private final List<String> coveredCourts;
     private final Clock clock;
 
     public LawyerCourtsService(LawyerRepository lawyerRepository, JobQueue queue, JobSchedule schedule,
-                               AppProperties properties, Clock clock) {
+                               Clock clock) {
         this.lawyerRepository = lawyerRepository;
         this.queue = queue;
         this.schedule = schedule;
-        this.coveredCourts = properties.coverage().courtComplexCodes();
         this.clock = clock;
     }
 
@@ -49,8 +49,8 @@ public class LawyerCourtsService {
      * now rather than on Sunday. Adding a court already tracked changes nothing.
      */
     @Transactional
-    public LawyerCourts add(UUID lawyerId, String courtComplexCode) {
-        checkCovered(courtComplexCode);
+    public LawyerCourts add(UUID lawyerId, String courtName) {
+        String courtComplexCode = codeOf(courtName);
         Lawyer lawyer = find(lawyerId);
         boolean added = lawyerRepository.addCourtComplex(lawyerId, courtComplexCode) == 1;
         boolean queued = added && queueDiscovery(lawyerId, courtComplexCode);
@@ -64,17 +64,29 @@ public class LawyerCourtsService {
      * updates (a refresh searches wherever a due case is); the lawyer can untrack them one by one.
      */
     @Transactional
-    public LawyerCourts remove(UUID lawyerId, String courtComplexCode) {
+    public LawyerCourts remove(UUID lawyerId, String courtName) {
+        String courtComplexCode = codeOf(courtName);
         Lawyer lawyer = find(lawyerId);
         boolean removed = lawyerRepository.removeCourtComplex(lawyerId, courtComplexCode) == 1;
         LOGGER.info("Lawyer {}: court {} {}", lawyerId, courtComplexCode, removed ? "removed" : "was not tracked");
         return new LawyerCourts(lawyerId, courtsAfter(lawyer, courtComplexCode, false), false);
     }
 
-    private void checkCovered(String courtComplexCode) {
-        if (!coveredCourts.contains(courtComplexCode)) {
-            throw new UnknownCourtException(courtComplexCode);
+    /** "Pataudi" -> 1140026 ({@link CourtComplexes}); a court we don't cover is 400. */
+    private static String codeOf(String courtName) {
+        String code = CourtComplexes.CODE_BY_NAME.get(courtName.toLowerCase(Locale.ROOT));
+        if (code == null) {
+            throw new UnknownCourtException(courtName);
         }
+        return code;
+    }
+
+    /** 1140026 -> "pataudi"; a code not in the map is shown as it is. */
+    private static String nameOf(String code) {
+        return CourtComplexes.CODE_BY_NAME.entrySet().stream()
+                .filter(entry -> entry.getValue().equals(code))
+                .map(Map.Entry::getKey)
+                .findFirst().orElse(code);
     }
 
     private Lawyer find(UUID lawyerId) {
@@ -89,7 +101,7 @@ public class LawyerCourtsService {
     }
 
     /**
-     * The list after the change. The update ran in SQL (no lost update if two changes race), so the
+     * The list after the change, as names. The update ran in SQL (no lost update if two changes race), so the
      * loaded entity is stale: apply the same change to its copy instead of reading again.
      */
     private static List<String> courtsAfter(Lawyer lawyer, String courtComplexCode, boolean add) {
@@ -99,6 +111,6 @@ public class LawyerCourtsService {
         if (add) {
             after.add(courtComplexCode);
         }
-        return List.copyOf(after);
+        return after.stream().map(LawyerCourtsService::nameOf).toList();
     }
 }
