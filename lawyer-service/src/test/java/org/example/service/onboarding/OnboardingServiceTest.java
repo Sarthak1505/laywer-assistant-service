@@ -41,7 +41,7 @@ import static org.mockito.Mockito.*;
 class OnboardingServiceTest {
 
     private static final AppProperties PROPERTIES = new AppProperties(
-            new AppProperties.Coverage("Haryana", "Gurugram", List.of("1140024", "1140025", "1140026")),
+            new AppProperties.Coverage("Haryana", "Gurugram"),
             new AppProperties.Scraper("python", ".", Duration.ofMinutes(1)),
             new AppProperties.Admin("token"), null);
 

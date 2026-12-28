@@ -20,11 +20,11 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-/** The courts a lawyer practises in (LA-12): POST/DELETE /v1/admin/lawyers/{id}/courts on a real PostgreSQL. */
+/** The courts a lawyer practises in (LA-12): POST/DELETE /v1/admin/lawyers/{id}/courts/{name} on a real PostgreSQL. */
 @Import(FixedClockConfig.class)
 class LawyerCourtsIT extends AbstractIntegrationTest {
 
-    private static final String PATAUDI = "1140026";
+    private static final String PATAUDI = "pataudi";
 
     @MockBean
     ScraperClient scraper;   // nothing here scrapes: the worker is off in tests
@@ -40,8 +40,8 @@ class LawyerCourtsIT extends AbstractIntegrationTest {
                 + "VALUES (?, 'Yashdeep Sharma', 'PH/2624/2024', 'Haryana', 'Gurugram', '9800000000', ARRAY['1140024','1140025'])", yashdeep);
     }
 
-    private ResultActions add(UUID lawyerId, String code) throws Exception {
-        return mvc.perform(post("/v1/admin/lawyers/" + lawyerId + "/courts/" + code).header("Authorization", "Bearer " + ADMIN_TOKEN));
+    private ResultActions add(UUID lawyerId, String court) throws Exception {
+        return mvc.perform(post("/v1/admin/lawyers/" + lawyerId + "/courts/" + court).header("Authorization", "Bearer " + ADMIN_TOKEN));
     }
 
     private String courts() {
@@ -51,7 +51,7 @@ class LawyerCourtsIT extends AbstractIntegrationTest {
     @Test
     void addingACourtTracksItAndQueuesASearchOfThatCourtOnly() throws Exception {
         add(yashdeep, PATAUDI).andExpect(status().isOk())
-                .andExpect(jsonPath("$.courtComplexCodes").value(contains("1140024", "1140025", PATAUDI)))
+                .andExpect(jsonPath("$.courts").value(contains("gurugram", "sohna", "pataudi")))
                 .andExpect(jsonPath("$.discoveryQueued").value(true));
 
         assertThat(courts()).isEqualTo("1140024,1140025,1140026");
@@ -61,7 +61,7 @@ class LawyerCourtsIT extends AbstractIntegrationTest {
 
     @Test
     void addingACourtAlreadyTrackedChangesNothing() throws Exception {
-        add(yashdeep, "1140025").andExpect(status().isOk()).andExpect(jsonPath("$.discoveryQueued").value(false));
+        add(yashdeep, "Sohna").andExpect(status().isOk()).andExpect(jsonPath("$.discoveryQueued").value(false));
 
         assertThat(courts()).isEqualTo("1140024,1140025");
         assertThat(count("scrape_jobs")).isZero();
@@ -69,19 +69,20 @@ class LawyerCourtsIT extends AbstractIntegrationTest {
 
     @Test
     void removingACourtStopsDiscoveryThere() throws Exception {
-        mvc.perform(delete("/v1/admin/lawyers/" + yashdeep + "/courts/1140024").header("Authorization", "Bearer " + ADMIN_TOKEN))
+        mvc.perform(delete("/v1/admin/lawyers/" + yashdeep + "/courts/gurugram").header("Authorization", "Bearer " + ADMIN_TOKEN))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.courtComplexCodes").value(contains("1140025")));
+                .andExpect(jsonPath("$.courts").value(contains("sohna")));
 
         assertThat(courts()).isEqualTo("1140025");
         assertThat(planner.discoveryPlanFor(yashdeep, null).complexesToSearch()).containsExactly("1140025");
     }
 
     @Test
-    void aCourtOutsideTheCoverageOrMalformedIs400() throws Exception {
-        add(yashdeep, "1150001").andExpect(status().isBadRequest());   // 7 digits, but not a Gurugram complex
-        add(yashdeep, "sohna").andExpect(status().isBadRequest());
-        mvc.perform(delete("/v1/admin/lawyers/" + yashdeep + "/courts/sohna").header("Authorization", "Bearer " + ADMIN_TOKEN))
+    void aCourtWeDontCoverIs400AndNamesTheOnesWeDo() throws Exception {
+        add(yashdeep, "faridabad").andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.detail").value("Unknown court 'faridabad'; we cover: gurugram, pataudi, sohna"));
+        add(yashdeep, "1140026").andExpect(status().isBadRequest());   // codes are not names: lawyers never see them
+        mvc.perform(delete("/v1/admin/lawyers/" + yashdeep + "/courts/faridabad").header("Authorization", "Bearer " + ADMIN_TOKEN))
                 .andExpect(status().isBadRequest());
         assertThat(courts()).isEqualTo("1140024,1140025");
     }
@@ -89,7 +90,7 @@ class LawyerCourtsIT extends AbstractIntegrationTest {
     @Test
     void unknownLawyerIs404AndNoTokenIs401() throws Exception {
         add(UUID.randomUUID(), PATAUDI).andExpect(status().isNotFound());
-        mvc.perform(delete("/v1/admin/lawyers/" + yashdeep + "/courts/1140024")).andExpect(status().isUnauthorized());
+        mvc.perform(delete("/v1/admin/lawyers/" + yashdeep + "/courts/gurugram")).andExpect(status().isUnauthorized());
         assertThat(courts()).isEqualTo("1140024,1140025");
     }
 }
