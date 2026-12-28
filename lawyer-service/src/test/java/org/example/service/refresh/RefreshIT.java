@@ -1,5 +1,7 @@
-package org.example.web;
+package org.example.service.refresh;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.jayway.jsonpath.JsonPath;
 import org.example.AbstractIntegrationTest;
 import org.example.FixedClockConfig;
 import org.example.ScrapedCases;
@@ -7,11 +9,13 @@ import org.example.service.scraper.ScrapeFailedException;
 import org.example.service.scraper.ScrapeFailedException.Reason;
 import org.example.service.scraper.ScrapedCase;
 import org.example.service.scraper.ScraperClient;
+import org.hamcrest.Matcher;
+import org.hamcrest.MatcherAssert;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.mock.mockito.MockBean;
 import org.springframework.context.annotation.Import;
-import org.springframework.test.web.servlet.ResultActions;
 
 import java.time.LocalDate;
 import java.util.List;
@@ -20,7 +24,9 @@ import java.util.Set;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.hamcrest.Matchers.contains;
+import static org.hamcrest.Matchers.equalTo;
 import static org.hamcrest.Matchers.empty;
 import static org.hamcrest.Matchers.hasSize;
 import static org.mockito.ArgumentMatchers.any;
@@ -32,11 +38,10 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
-import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 /**
- * POST /v1/admin/lawyers/{id}/refresh end to end on a real PostgreSQL (Flyway V1–V4): plan →
+ * RefreshService end to end on a real PostgreSQL (every Flyway migration): plan →
  * scraper → change detection → case_history, links, searches. Only eCourts is replaced.
  * "Today" is 24 Dec 2026 (FixedClockConfig).
  */
@@ -54,6 +59,10 @@ class RefreshIT extends AbstractIntegrationTest {
 
     @MockBean
     ScraperClient scraper;
+    @Autowired
+    RefreshService refreshService;
+    @Autowired
+    ObjectMapper objectMapper;
 
     private UUID yashdeep;
 
@@ -85,8 +94,19 @@ class RefreshIT extends AbstractIntegrationTest {
         when(scraper.scrapeByBarNumber(anyString(), anyString(), anyList(), anyString(), anySet())).thenReturn(List.of(cases));
     }
 
-    private ResultActions refresh() throws Exception {
-        return mvc.perform(post("/v1/admin/lawyers/" + yashdeep + "/refresh").header("Authorization", "Bearer " + ADMIN_TOKEN));
+    /** The refresh the night run does, with its result as JSON (what GET /v1/admin/jobs summarises). */
+    private Result refresh() throws Exception {
+        return new Result(objectMapper.writeValueAsString(refreshService.refresh(yashdeep)));
+    }
+
+    /** Assertions on the result by JSON path, e.g. has("$.changes", hasSize(3)). */
+    private record Result(String json) {
+        @SuppressWarnings({"unchecked", "rawtypes"})
+        Result has(String path, Object expected) {
+            Matcher matcher = expected instanceof Matcher<?> m ? m : equalTo(expected);
+            MatcherAssert.assertThat(path, JsonPath.read(json, path), matcher);
+            return this;
+        }
     }
 
     private LocalDate nextHearing(String cnr) {
@@ -98,14 +118,14 @@ class RefreshIT extends AbstractIntegrationTest {
         scraperReturns(ScrapedCases.detail(DUE, SOHNA, "2026-12-23", "2027-01-20", "Arguments", 6, 6),
                 ScrapedCases.listOnly(NOT_DUE, SOHNA));
 
-        refresh().andExpect(status().isOk())
-                .andExpect(jsonPath("$.searched").value(true))
-                .andExpect(jsonPath("$.changes", hasSize(3)))
-                .andExpect(jsonPath("$.changes[0].field").value("NEXT_HEARING_DATE"))
-                .andExpect(jsonPath("$.changes[0].oldValue").value("2026-12-23"))
-                .andExpect(jsonPath("$.changes[0].newValue").value("2027-01-20"))
-                .andExpect(jsonPath("$.waiting", empty()))
-                .andExpect(jsonPath("$.missingCases", empty()));
+        refresh()
+                .has("$.searched", true)
+                .has("$.changes", hasSize(3))
+                .has("$.changes[0].field", "NEXT_HEARING_DATE")
+                .has("$.changes[0].oldValue", "2026-12-23")
+                .has("$.changes[0].newValue", "2027-01-20")
+                .has("$.waiting", empty())
+                .has("$.missingCases", empty());
 
         // only Sohna searched, the not-due Sohna case listed but not opened
         verify(scraper).scrapeByBarNumber("Haryana", "Gurugram", List.of(SOHNA), "PH/2624/2024", Set.of(NOT_DUE));
@@ -119,7 +139,7 @@ class RefreshIT extends AbstractIntegrationTest {
     void nothingDueMeansNoBrowser() throws Exception {
         jdbc.update("UPDATE legal_cases SET next_hearing_date = DATE '2027-01-10' WHERE cnr = ?", DUE);
 
-        refresh().andExpect(status().isOk()).andExpect(jsonPath("$.searched").value(false));
+        refresh().has("$.searched", false);
 
         verify(scraper, never()).scrapeByBarNumber(anyString(), anyString(), anyList(), anyString(), anySet());
     }
@@ -132,13 +152,13 @@ class RefreshIT extends AbstractIntegrationTest {
                 ScrapedCases.detail("HRGRA00007772025", SOHNA, "2026-12-01", "2026-12-20", "Consideration", 5, 5),
                 ScrapedCases.listOnly(NOT_DUE, SOHNA));
 
-        refresh().andExpect(status().isOk())
-                .andExpect(jsonPath("$.changes", empty()))
-                .andExpect(jsonPath("$.waiting[*].cnr").value(contains("HRGRA00007772025", DUE)))
-                .andExpect(jsonPath("$.waiting[0].daysSinceHearing").value(4))
-                .andExpect(jsonPath("$.waiting[0].stale").value(true))
-                .andExpect(jsonPath("$.waiting[1].daysSinceHearing").value(1))
-                .andExpect(jsonPath("$.waiting[1].stale").value(false));
+        refresh()
+                .has("$.changes", empty())
+                .has("$.waiting[*].cnr", contains("HRGRA00007772025", DUE))
+                .has("$.waiting[0].daysSinceHearing", 4)
+                .has("$.waiting[0].stale", true)
+                .has("$.waiting[1].daysSinceHearing", 1)
+                .has("$.waiting[1].stale", false);
 
         assertThat(count("case_history")).isZero();
         assertThat(nextHearing(DUE)).isEqualTo(LocalDate.of(2026, 12, 23));   // still due tomorrow
@@ -150,8 +170,8 @@ class RefreshIT extends AbstractIntegrationTest {
                 ScrapedCases.listOnly(NOT_DUE, SOHNA),
                 ScrapedCases.detail(NEW_CASE, SOHNA, null, "2027-02-01", "Appearance", 1, 0));
 
-        refresh().andExpect(status().isOk())
-                .andExpect(jsonPath("$.newCases[*].cnr").value(contains(NEW_CASE)));
+        refresh()
+                .has("$.newCases[*].cnr", contains(NEW_CASE));
 
         Map<String, Object> link = jdbc.queryForMap("SELECT lc.tracked, c.next_hearing_date FROM lawyer_cases lc "
                 + "JOIN legal_cases c ON c.id = lc.case_id WHERE c.cnr = ? AND lc.lawyer_id = ?", NEW_CASE, yashdeep);
@@ -160,16 +180,16 @@ class RefreshIT extends AbstractIntegrationTest {
     }
 
     @Test
-    void aNewCaseInANewComplexAddsTheComplexOnce() throws Exception {
+    void aNewCaseInAnotherCourtDoesNotChangeTheLawyersCourts() throws Exception {   // their choice (LA-12)
         scraperReturns(ScrapedCases.detail(DUE, SOHNA, "2026-12-23", "2027-01-20", "Arguments", 6, 6),
                 ScrapedCases.listOnly(NOT_DUE, SOHNA),
                 ScrapedCases.detail("HRGRA20011112026", "1140026", null, "2027-02-01", "Appearance", 1, 0),
                 ScrapedCases.detail("HRGRA20022222026", "1140026", null, "2027-02-02", "Appearance", 1, 0));
 
-        refresh().andExpect(status().isOk());
+        refresh();
 
         assertThat(jdbc.queryForObject("SELECT array_to_string(court_complex_codes, ',') FROM lawyers WHERE id = ?", String.class, yashdeep))
-                .isEqualTo("1140024,1140025,1140026");
+                .isEqualTo("1140024,1140025");
         assertThat(jdbc.queryForObject("SELECT total_cases_tracked FROM lawyers WHERE id = ?", Integer.class, yashdeep)).isEqualTo(5);
     }
 
@@ -183,7 +203,7 @@ class RefreshIT extends AbstractIntegrationTest {
                     ScrapedCases.detail(NEW_CASE, SOHNA, null, "2027-02-01", "Appearance", 1, 0));
         });
 
-        refresh().andExpect(status().isOk());
+        refresh();
 
         Map<String, Object> lawyer = jdbc.queryForMap("SELECT is_active, total_cases_tracked FROM lawyers WHERE id = ?", yashdeep);
         assertThat(lawyer.get("is_active")).isEqualTo(false);          // the pause survives
@@ -194,8 +214,8 @@ class RefreshIT extends AbstractIntegrationTest {
     void aTrackedCaseMissingFromTheResultsIsMarked() throws Exception {
         scraperReturns(ScrapedCases.detail(DUE, SOHNA, "2026-12-23", "2027-01-20", "Arguments", 6, 6));   // NOT_DUE absent
 
-        refresh().andExpect(status().isOk())
-                .andExpect(jsonPath("$.missingCases[*].cnr").value(contains(NOT_DUE)));
+        refresh()
+                .has("$.missingCases[*].cnr", contains(NOT_DUE));
 
         assertThat(jdbc.queryForObject("SELECT lc.missing_since IS NOT NULL FROM lawyer_cases lc JOIN legal_cases c "
                 + "ON c.id = lc.case_id WHERE c.cnr = ?", Boolean.class, NOT_DUE)).isTrue();
@@ -210,9 +230,9 @@ class RefreshIT extends AbstractIntegrationTest {
         link(storedCase("HRGRA09999042026", "2027-02-01", SOHNA));
         scraperReturns(ScrapedCases.detail(DUE, SOHNA, "2026-12-23", "2027-01-20", "Arguments", 6, 6));
 
-        refresh().andExpect(status().isOk())
-                .andExpect(jsonPath("$.missingCases[*].cnr").value(contains(
-                        NOT_DUE, "HRGRA09999012026", "HRGRA09999042026", "HRGRA09999062026")));
+        refresh()
+                .has("$.missingCases[*].cnr", contains(
+                        NOT_DUE, "HRGRA09999012026", "HRGRA09999042026", "HRGRA09999062026"));
     }
 
     @Test
@@ -221,7 +241,7 @@ class RefreshIT extends AbstractIntegrationTest {
         scraperReturns(ScrapedCases.detail(DUE, SOHNA, "2026-12-23", "2027-01-20", "Arguments", 6, 6),
                 ScrapedCases.listOnly(NOT_DUE, SOHNA));
 
-        refresh().andExpect(status().isOk()).andExpect(jsonPath("$.missingCases", empty()));
+        refresh().has("$.missingCases", empty());
 
         assertThat(jdbc.queryForObject("SELECT count(*) FROM lawyer_cases WHERE missing_since IS NOT NULL", Integer.class)).isZero();
     }
@@ -230,10 +250,10 @@ class RefreshIT extends AbstractIntegrationTest {
     void anEmptyResultMarksNothingMissing() throws Exception {   // every case ending at once is unlikely: a human checks first
         scraperReturns();
 
-        refresh().andExpect(status().isOk())
-                .andExpect(jsonPath("$.missingCases", empty()))
-                .andExpect(jsonPath("$.warnings", hasSize(1)))
-                .andExpect(jsonPath("$.waiting[*].cnr").value(contains(DUE)));
+        refresh()
+                .has("$.missingCases", empty())
+                .has("$.warnings", hasSize(1))
+                .has("$.waiting[*].cnr", contains(DUE));
 
         assertThat(jdbc.queryForObject("SELECT count(*) FROM lawyer_cases WHERE missing_since IS NOT NULL", Integer.class)).isZero();
     }
@@ -243,10 +263,10 @@ class RefreshIT extends AbstractIntegrationTest {
         scraperReturns(ScrapedCases.detail(DUE, SOHNA, "2026-12-23", "2027-01-20", "Arguments", 3, 6),   // hearings 5 → 3
                 ScrapedCases.listOnly(NOT_DUE, SOHNA));
 
-        refresh().andExpect(status().isOk())
-                .andExpect(jsonPath("$.rejected[0].cnr").value(DUE))
-                .andExpect(jsonPath("$.changes", empty()))
-                .andExpect(jsonPath("$.waiting[*].cnr").value(contains(DUE)));   // still due: checked again tomorrow
+        refresh()
+                .has("$.rejected[0].cnr", DUE)
+                .has("$.changes", empty())
+                .has("$.waiting[*].cnr", contains(DUE));   // still due: checked again tomorrow
 
         assertThat(count("case_history")).isZero();
         assertThat(nextHearing(DUE)).isEqualTo(LocalDate.of(2026, 12, 23));
@@ -257,7 +277,8 @@ class RefreshIT extends AbstractIntegrationTest {
         when(scraper.scrapeByBarNumber(anyString(), anyString(), anyList(), anyString(), anySet()))
                 .thenThrow(new ScrapeFailedException(Reason.BLOCKED, "blocked by eCourts"));
 
-        refresh().andExpect(status().isServiceUnavailable()).andExpect(jsonPath("$.reason").value("BLOCKED"));
+        assertThatThrownBy(this::refresh).isInstanceOf(ScrapeFailedException.class)
+                .satisfies(e -> assertThat(((ScrapeFailedException) e).reason()).isEqualTo(Reason.BLOCKED));
 
         assertThat(count("case_history")).isZero();
         assertThat(count("lawyer_complex_searches")).isZero();
@@ -269,7 +290,7 @@ class RefreshIT extends AbstractIntegrationTest {
         scraperReturns(ScrapedCases.detail(DUE, SOHNA, "2026-12-23", "2027-01-20", "Arguments", 6, 6),
                 ScrapedCases.listOnly(NOT_DUE, SOHNA));
 
-        refresh().andExpect(status().isOk());
+        refresh();
 
         assertThat(jdbc.queryForList("SELECT court_complex_code FROM lawyer_complex_searches WHERE lawyer_id = ?", String.class, yashdeep))
                 .containsExactly(SOHNA);
@@ -277,10 +298,14 @@ class RefreshIT extends AbstractIntegrationTest {
     }
 
     @Test
-    void unknownLawyerIs404AndNoTokenIs401() throws Exception {
-        mvc.perform(post("/v1/admin/lawyers/" + UUID.randomUUID() + "/refresh").header("Authorization", "Bearer " + ADMIN_TOKEN))
-                .andExpect(status().isNotFound());
-        mvc.perform(post("/v1/admin/lawyers/" + yashdeep + "/refresh")).andExpect(status().isUnauthorized());
+    void anUnknownLawyerFailsBeforeAnyScrape() {
+        assertThatThrownBy(() -> refreshService.refresh(UUID.randomUUID())).isInstanceOf(LawyerNotFoundException.class);
         verify(scraper, never()).scrapeByBarNumber(anyString(), anyString(), anyList(), anyString(), any());
+    }
+
+    @Test
+    void theDirectRefreshEndpointIsGone() throws Exception {   // LA-12: every refresh goes through the job queue
+        mvc.perform(post("/v1/admin/lawyers/" + yashdeep + "/refresh").header("Authorization", "Bearer " + ADMIN_TOKEN))
+                .andExpect(status().is4xxClientError());
     }
 }

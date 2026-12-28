@@ -6,6 +6,7 @@ import org.example.domain.entity.LegalCase;
 import org.example.domain.entity.ScrapeJob;
 import org.example.domain.entity.UncheckedCase;
 import org.example.domain.entity.enums.JobStatus;
+import org.example.domain.entity.enums.RunType;
 import org.example.domain.entity.enums.UncheckedReason;
 import org.example.domain.repository.LawyerCaseRepository;
 import org.example.domain.repository.ScrapeJobRepository;
@@ -99,13 +100,16 @@ public class UncheckedReportService {
     }
 
     /**
-     * Each lawyer's most recent job of last night or this morning: its failure reason, or no
-     * entry if it succeeded. Jobs come back oldest first, so later ones overwrite earlier ones.
+     * Each lawyer's most recent date refresh of last night or this morning: its failure reason, or
+     * no entry if it succeeded. Jobs come back oldest first, so later ones overwrite earlier ones.
+     * Discovery jobs (LA-12) don't count: the report is about the date refreshes.
      */
     private Map<UUID, String> lastFailureByLawyer(LocalDate runDate) {
         Map<UUID, ScrapeJob> latest = new HashMap<>();
         for (ScrapeJob job : jobRepository.findByRunDateInOrderByCreatedAt(List.of(runDate.minusDays(1), runDate))) {
-            latest.put(job.getLawyerId(), job);
+            if (job.getRunType() != RunType.DISCOVERY) {
+                latest.put(job.getLawyerId(), job);
+            }
         }
         Map<UUID, String> failures = new HashMap<>();
         latest.forEach((lawyerId, job) -> {

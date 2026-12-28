@@ -5,21 +5,23 @@ import org.example.constants.TimeConstants;
 import org.example.domain.entity.enums.RunType;
 import org.junit.jupiter.api.Test;
 
+import java.time.DayOfWeek;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-/** The night (22:00 + 2h) and morning (08:00 + 90m) windows, in Indian time. */
+/** The night (22:00 + 2h), morning (08:00 + 90m) and Sunday discovery (11:00 + 3h) windows, in Indian time. */
 class JobScheduleTest {
 
     private static final LocalDate DAY = LocalDate.of(2026, 12, 23);
 
     static JobSchedule schedule(String nightStart, Duration nightLength) {
         return new JobSchedule(new AppProperties(null, null, null, new AppProperties.Jobs(true,
-                new AppProperties.Window(nightStart, nightLength),
-                new AppProperties.Window("08:00", Duration.ofMinutes(90)), Duration.ofDays(30))));
+                new AppProperties.Window(nightStart, nightLength, null),
+                new AppProperties.Window("08:00", Duration.ofMinutes(90), null),
+                new AppProperties.Window("11:00", Duration.ofHours(3), DayOfWeek.SUNDAY), Duration.ofDays(30))));
     }
 
     private static final JobSchedule SCHEDULE = schedule("22:00", Duration.ofHours(2));
@@ -70,5 +72,22 @@ class JobScheduleTest {
         Instant now = ist(DAY, 15, 0);
         assertThat(SCHEDULE.manualDeadline(RunType.NIGHT, now)).isEqualTo(ist(DAY, 17, 0));
         assertThat(SCHEDULE.manualDeadline(RunType.MORNING, now)).isEqualTo(ist(DAY, 16, 30));
+    }
+
+    @Test
+    void discoveryOpensOnSundayFrom11To14Only() {
+        LocalDate sunday = LocalDate.of(2026, 12, 27);
+        assertThat(SCHEDULE.activeRun(ist(sunday, 10, 59))).isEmpty();
+        assertThat(SCHEDULE.activeRun(ist(sunday, 11, 0))).contains(
+                new JobSchedule.ActiveRun(RunType.DISCOVERY, sunday, ist(sunday, 14, 0)));
+        assertThat(SCHEDULE.activeRun(ist(sunday, 14, 0))).isEmpty();
+        assertThat(SCHEDULE.activeRun(ist(sunday.minusDays(1), 11, 0))).isEmpty();   // Saturday: no discovery
+    }
+
+    @Test
+    void theNightAndMorningRunsStillHappenOnSunday() {
+        LocalDate sunday = LocalDate.of(2026, 12, 27);
+        assertThat(SCHEDULE.activeRun(ist(sunday, 8, 0))).map(JobSchedule.ActiveRun::runType).contains(RunType.MORNING);
+        assertThat(SCHEDULE.activeRun(ist(sunday, 22, 0))).map(JobSchedule.ActiveRun::runType).contains(RunType.NIGHT);
     }
 }

@@ -12,6 +12,7 @@ import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
@@ -25,6 +26,7 @@ import java.util.List;
  * "couldn't check" list. Dates are court days (IST), e.g. ?date=2026-12-23; omitted = today.
  */
 @RestController
+@RequestMapping("/v1/admin")
 @PreAuthorize(SecurityConstants.HAS_ROLE_ADMIN)
 public class AdminJobsController {
 
@@ -41,24 +43,24 @@ public class AdminJobsController {
         this.clock = clock;
     }
 
-    @GetMapping("/v1/admin/jobs")
+    @GetMapping("/jobs")
     public List<JobView> jobs(@RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate date) {
         return jobStatusService.jobs(date);
     }
 
     /** Queues today's NIGHT or MORNING jobs now; the worker starts them within 30 s. For testing and catching up. */
-    @PostMapping("/v1/admin/jobs/enqueue")
+    @PostMapping("/jobs/enqueue")
     public EnqueueResult enqueue(@RequestParam RunType run) {
         return worker.enqueueNow(run);
     }
 
-    @GetMapping("/v1/admin/unchecked")
+    @GetMapping("/unchecked")
     public UncheckedReport unchecked(@RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate date) {
         return reportService.report(date);
     }
 
     /** Builds the report now instead of waiting for 09:30 (adds nothing already there), then returns it. */
-    @PostMapping("/v1/admin/unchecked")
+    @PostMapping("/unchecked")
     public UncheckedReport buildUnchecked(@RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate date) {
         LocalDate day = date != null ? date : LocalDate.now(clock);
         reportService.build(day, Instant.now(clock));

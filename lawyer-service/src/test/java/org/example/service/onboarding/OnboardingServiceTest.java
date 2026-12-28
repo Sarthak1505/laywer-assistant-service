@@ -6,6 +6,7 @@ import org.example.domain.entity.Lawyer;
 import org.example.domain.entity.LawyerCase;
 import org.example.domain.entity.LegalCase;
 import org.example.domain.repository.LawyerCaseRepository;
+import org.example.domain.repository.LawyerComplexSearchRepository;
 import org.example.domain.repository.LawyerRepository;
 import org.example.domain.repository.LegalCaseRepository;
 import org.example.service.jobs.UncheckedCaseResolver;
@@ -65,7 +66,8 @@ class OnboardingServiceTest {
     };
 
     private OnboardingService service(ScraperClient scraper) {
-        return new OnboardingService(lawyers, cases, links, scraper, new CaseMapper(objectMapper),
+        return new OnboardingService(lawyers, cases, links, mock(LawyerComplexSearchRepository.class), scraper,
+                new CaseMapper(objectMapper),
                 mock(UncheckedCaseResolver.class), PROPERTIES,
                 mock(PlatformTransactionManager.class), Clock.fixed(NOW, ZoneOffset.UTC));
     }
@@ -152,6 +154,13 @@ class OnboardingServiceTest {
         service(fakeScraper).onboard(new OnboardingRequest("Yashdeep Sharma", "PH/2624/2024", "9800000000",
                 List.of("1140025")));
         assertThat(scraperCalls).containsExactly(List.of("1140025"));
+    }
+
+    @Test
+    void theCourtsTheLawyerNamedAreKeptEvenWhereNothingWasFoundYet() {   // their choice (LA-12)
+        OnboardingResult result = service(fakeScraper).onboard(new OnboardingRequest("Yashdeep Sharma", "PH/2624/2024",
+                "9800000000", List.of("1140024", "1140025", "1140025")));
+        assertThat(result.courtComplexCodes()).containsExactly("1140024", "1140025");   // District Court has no case yet; no duplicate
     }
 
     @Test

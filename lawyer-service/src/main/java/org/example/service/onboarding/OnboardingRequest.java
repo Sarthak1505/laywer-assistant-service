@@ -3,6 +3,7 @@ package org.example.service.onboarding;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Pattern;
 import org.example.constants.RegexPatterns;
+import org.example.constants.ValidationMessages;
 
 import java.util.List;
 
@@ -18,13 +19,13 @@ public record OnboardingRequest(
 
         @NotBlank
         @Pattern(regexp = RegexPatterns.BAR_NUMBER,
-                message = "must look like PH/2624/2024 (state code / number / year)")
+                message = ValidationMessages.BAR_NUMBER)
         String barNumber,
 
         @NotBlank
-        @Pattern(regexp = RegexPatterns.WHATSAPP_NUMBER, message = "must be 10 to 13 digits, optionally starting with +")
+        @Pattern(regexp = RegexPatterns.WHATSAPP_NUMBER, message = ValidationMessages.WHATSAPP_NUMBER)
         String whatsappNumber,
 
-        List<@Pattern(regexp = RegexPatterns.COURT_COMPLEX_CODE, message = "court complex codes are 7 digits, e.g. 1140025") String> courtComplexCodes
+        List<@Pattern(regexp = RegexPatterns.COURT_COMPLEX_CODE, message = ValidationMessages.COURT_COMPLEX_CODE) String> courtComplexCodes
 ) {
 }

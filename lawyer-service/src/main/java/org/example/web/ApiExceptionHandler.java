@@ -1,5 +1,6 @@
 package org.example.web;
 
+import org.example.service.courts.UnknownCourtException;
 import org.example.service.onboarding.DuplicateLawyerException;
 import org.example.service.refresh.LawyerNotFoundException;
 import org.example.service.scraper.ScrapeFailedException;
@@ -23,6 +24,11 @@ public class ApiExceptionHandler {
     @ExceptionHandler(LawyerNotFoundException.class)
     ProblemDetail notFound(LawyerNotFoundException e) {
         return ProblemDetail.forStatusAndDetail(HttpStatus.NOT_FOUND, e.getMessage());
+    }
+
+    @ExceptionHandler(UnknownCourtException.class)
+    public ProblemDetail unknownCourt(UnknownCourtException e) {
+        return ProblemDetail.forStatusAndDetail(HttpStatus.BAD_REQUEST, e.getMessage());
     }
 
     @ExceptionHandler(DuplicateLawyerException.class)

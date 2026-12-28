@@ -30,7 +30,20 @@ public class PostgresJobQueue implements JobQueue {
     public int enqueue(RunType runType, LocalDate runDate, Instant deadline, List<LawyerDueSummary> lawyers, Instant now) {
         int added = 0;
         for (LawyerDueSummary lawyer : lawyers) {
-            added += repository.enqueue(lawyer.lawyerId(), runType.name(), runDate, lawyer.oldestDueDate(), now, deadline);
+            added += repository.enqueue(lawyer.lawyerId(), runType.name(), runDate, lawyer.oldestDueDate(), null, now, deadline);
+        }
+        return added;
+    }
+
+    @Override
+    @Transactional
+    public int enqueueDiscovery(LocalDate runDate, Instant deadline, List<UUID> lawyerIds, List<String> courtComplexCodes,
+                                Instant now) {
+        String codes = courtComplexCodes == null ? null : String.join(",", courtComplexCodes);
+        int added = 0;
+        for (UUID lawyerId : lawyerIds) {
+            // no priority date: after every due-date refresh that is waiting (NULLS LAST)
+            added += repository.enqueue(lawyerId, RunType.DISCOVERY.name(), runDate, null, codes, now, deadline);
         }
         return added;
     }

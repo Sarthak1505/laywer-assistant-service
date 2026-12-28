@@ -184,4 +184,50 @@ class RefreshPlannerTest {
 
         assertThat(plan.dueCases()).extracting(RefreshPlan.DueCase::cnr).containsExactly("HRGRA00005482025");
     }
+
+    // ---- the Sunday discovery (LA-12) ---------------------------------------------------------
+
+    private static RefreshPlan discovery(List<LegalCase> tracked, List<String> courts) {
+        return RefreshPlanner.discoveryPlan(YASHDEEP, tracked, List.of(), TODAY, courts, NOW.minus(RefreshConstants.RECHECK_AFTER));
+    }
+
+    @Test
+    void discoverySearchesAllTheLawyersCourtsEvenWithNothingDue() {
+        LegalCase notDue = pending("HRGRA00004132026", "2027-01-15", SOHNA);
+        LegalCase otherCourt = pending("HRGR020025732025", "2027-01-18", DISTRICT_COURT);
+
+        RefreshPlan plan = discovery(List.of(notDue, otherCourt), null);
+
+        assertThat(plan.complexesToSearch()).containsExactly(DISTRICT_COURT, SOHNA);
+        assertThat(plan.dueCases()).isEmpty();
+        // every known case is only listed: the pages opened are the new cases
+        assertThat(plan.skipDetails()).containsExactlyInAnyOrder("HRGRA00004132026", "HRGR020025732025");
+    }
+
+    @Test
+    void aCaseDueInASearchedCourtIsOpenedToo() {   // its page costs no extra CAPTCHA
+        LegalCase due = pending("HRGRA00005482025", "2026-12-23", SOHNA);
+
+        RefreshPlan plan = discovery(List.of(due), null);
+
+        assertThat(plan.dueCases()).extracting(RefreshPlan.DueCase::cnr).containsExactly("HRGRA00005482025");
+        assertThat(plan.skipDetails()).isEmpty();
+    }
+
+    @Test
+    void discoveryOfOneAddedCourtSearchesOnlyThatCourt() {
+        LegalCase dueElsewhere = pending("HRGRA00005482025", "2026-12-23", SOHNA);
+
+        RefreshPlan plan = discovery(List.of(dueElsewhere), List.of("1140026"));
+
+        assertThat(plan.complexesToSearch()).containsExactly("1140026");
+        assertThat(plan.dueCases()).isEmpty();   // the night run handles Sohna
+    }
+
+    @Test
+    void aLawyerWithNoCourtsHasNothingToSearch() {
+        Lawyer noCourts = Lawyer.builder().id(UUID.randomUUID()).name("New").barNumber("PH/1/2020").build();
+        RefreshPlan plan = RefreshPlanner.discoveryPlan(noCourts, List.of(), List.of(), TODAY, null, NOW);
+        assertThat(plan.complexesToSearch()).isEmpty();   // no browser
+    }
 }
