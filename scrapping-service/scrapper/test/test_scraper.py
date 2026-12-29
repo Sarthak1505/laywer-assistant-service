@@ -48,8 +48,8 @@ def fake_site(monkeypatch):
         lookup = {"1140025": SOHNA, "1140024": DISTRICT_COURT}
         return [lookup[c] for c in complexes]
 
-    def search(driver, complex_value, bar_state, bar_code, bar_year):
-        events.append(("search", complex_value))
+    def search(driver, complex_value, bar_state, bar_code, bar_year, captcha=None):
+        events.append(("search", complex_value) if captcha is None else ("search", complex_value, captcha))
         return FakeResultsBox(complex_value)
 
     def parse(box):
@@ -168,3 +168,10 @@ def test_block_page_on_the_second_complex_is_classified_as_blocked(monkeypatch, 
 
     with pytest.raises(BlockedError):
         scraper.scrape_by_bar_code(driver, "Haryana", "Gurugram", ["1140024", "1140025"], "PH", "2624", "2024")
+
+
+def test_the_telegram_helper_reaches_every_search(fake_site):
+    scraper.scrape_by_bar_code(FakeDriver(), "Haryana", "Gurugram", ["1140024", "1140025"], "PH", "2624", "2024",
+                               captcha="telegram")
+    assert [e for e in fake_site if e[0] == "search"] == [("search", DISTRICT_COURT, "telegram"),
+                                                          ("search", SOHNA, "telegram")]

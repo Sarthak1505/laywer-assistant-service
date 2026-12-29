@@ -7,8 +7,11 @@ Usage:
 
 stdout    : ONLY the JSON list of cases (so the Java service can parse it)
 stderr    : progress messages, the CAPTCHA prompt, and errors
+
+CAPTCHA_MODE=telegram (LA-13): headless; each CAPTCHA goes to the operator on Telegram and their
+reply is typed in (needs TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID, TELEGRAM_ALLOWED_USER_IDS).
 exit code : 0 ok | 1 unexpected error | 2 bad input | 3 eCourts unavailable |
-            4 blocked by eCourts | 5 page layout changed   (details in errors.py)
+            4 blocked by eCourts | 5 page layout changed | 6 CAPTCHA not solved   (details in errors.py)
 """
 import argparse
 import json
@@ -19,6 +22,7 @@ from browser import open_browser
 from errors import ScrapeError
 from normalizer import is_valid_cnr
 from scraper import scrape_by_bar_code
+from search import telegram_captcha
 
 
 def parse_bar_number(value):
@@ -73,10 +77,11 @@ def main(argv=None):
     bar_state, bar_code, bar_year = args.bar
 
     try:
+        captcha = telegram_captcha()   # checked before the browser opens: missing settings are exit 2
         with open_browser() as driver:
             cases = scrape_by_bar_code(
                 driver, args.state, args.district, unique(args.court_complexes), bar_state, bar_code, bar_year,
-                skip_details=args.skip_details,
+                skip_details=args.skip_details, captcha=captcha,
             )
     except ScrapeError as e:
         # Already classified (errors.py): the exit code tells the caller how to react

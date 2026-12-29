@@ -42,24 +42,25 @@ def _page_source(driver):
 
 
 def scrape_by_bar_code(driver, state, district, court_complexes, bar_state, bar_code, bar_year,
-                       skip_details=frozenset()):
+                       skip_details=frozenset(), captcha=None):
     """Returns one dict per pending case found, across all the given court complexes.
 
     court_complexes: list of complex codes or names, searched in order in ONE browser session.
     Every case carries "courtComplexCode" (where it was found) and "detailsFetched".
     skip_details: CNRs whose detail page should NOT be opened (known cases whose hearing hasn't
     happened yet); they still appear in the output with their list data.
+    captcha: a TelegramCaptcha in Telegram mode (LA-13); None = a person types it in the browser.
 
     All or nothing: any failure is raised as an errors.ScrapeError subclass with its own exit code.
     """
     try:
-        return _scrape(driver, state, district, court_complexes, bar_state, bar_code, bar_year, skip_details)
+        return _scrape(driver, state, district, court_complexes, bar_state, bar_code, bar_year, skip_details, captcha)
     except Exception as error:
         # Classify NOW, while the browser still shows the page that failed
         raise classify_failure(error, _page_source(driver)) from error
 
 
-def _scrape(driver, state, district, court_complexes, bar_state, bar_code, bar_year, skip_details):
+def _scrape(driver, state, district, court_complexes, bar_state, bar_code, bar_year, skip_details, captcha):
     # Validates every complex up front: an unknown one fails before any CAPTCHA is spent
     complex_values = open_search_page(driver, state, district, court_complexes)
 
@@ -70,13 +71,13 @@ def _scrape(driver, state, district, court_complexes, bar_state, bar_code, bar_y
             pause = random.uniform(*config.COMPLEX_DELAY_SEC)
             _log(f"Pausing {pause:.0f} s before the next court complex...")
             time.sleep(pause)
-        all_cases.extend(_scrape_complex(driver, complex_value, bar_state, bar_code, bar_year, skip_details))
+        all_cases.extend(_scrape_complex(driver, complex_value, bar_state, bar_code, bar_year, skip_details, captcha))
     return all_cases
 
 
-def _scrape_complex(driver, complex_value, bar_state, bar_code, bar_year, skip_details):
+def _scrape_complex(driver, complex_value, bar_state, bar_code, bar_year, skip_details, captcha):
     code = complex_code_of(complex_value)
-    results_box = search_complex(driver, complex_value, bar_state, bar_code, bar_year)
+    results_box = search_complex(driver, complex_value, bar_state, bar_code, bar_year, captcha)
     cases = parse_results(results_box)
     if not cases:
         # A wrong CAPTCHA never gets here (search_complex reports it). Only eCourts' own

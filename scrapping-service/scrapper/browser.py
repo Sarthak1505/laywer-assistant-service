@@ -10,6 +10,7 @@ def _chrome_options():
     options = Options()
     if config.HEADLESS:
         options.add_argument("--headless=new")
+        options.add_argument(f"--force-device-scale-factor={config.CAPTCHA_SCALE}")
     options.add_argument("--window-size=1280,900")
     return options
 

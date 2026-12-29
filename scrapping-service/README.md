@@ -40,12 +40,29 @@ A Chrome window opens; type the CAPTCHA in it and click **Go** in the browser (y
 | `0` | success | parse stdout |
 | `1` | unexpected error (a bug) | log it, alert a developer |
 | `2` | bad input (arguments, unknown court complex) | fix the request; don't retry |
-| `3` | eCourts down or too slow | retry later with growing gaps |
+| `3` | eCourts down or too slow (also its pop-up "Connection to server failed try after some time") | retry later with growing gaps |
 | `4` | blocked by eCourts (its "Search Page not Found here" page) | pause **all** scraping from this IP for hours |
 | `5` | page layout changed (an element the scraper relies on is missing) | don't retry; update the scraper |
-| `6` | CAPTCHA not solved in time (nobody typed it and clicked Go within 5 minutes) | ask the operator; retry when someone is there |
+| `6` | CAPTCHA not solved: no answer within 5 minutes, wrong 3 times, or Telegram unreachable | ask the operator; retry when someone is there |
 
 On any non-zero exit, stdout is empty, so the caller never parses half a result.
+
+### CAPTCHA by Telegram (server): `CAPTCHA_MODE=telegram`
+
+```sh
+CAPTCHA_MODE=telegram ../.venv/bin/python main.py --state Haryana --district Gurugram --court-complex 1140025 --bar PH/2624/2024
+```
+
+No browser window (headless Chrome). For each search the CAPTCHA image (3× size) is sent to the operator on Telegram; **reply to that photo** with the letters and the scraper types them and clicks Go. A wrong one sends the new image ("try 2 of 3"). Capitals and spaces in the reply don't matter.
+
+| Environment variable | What |
+|---|---|
+| `CAPTCHA_MODE` | `browser` (default: a person at the Chrome window) or `telegram` |
+| `TELEGRAM_BOT_TOKEN` | the bot's token from @BotFather. A secret: shell profile or server secrets, never the repo |
+| `TELEGRAM_CHAT_ID` | where CAPTCHAs go: your private chat with the bot, or a group |
+| `TELEGRAM_ALLOWED_USER_IDS` | who may answer, comma-separated Telegram user ids |
+
+Only a reply to the photo just sent, from an allowed user, is typed in: an old reply, a plain message or someone else in a group is ignored. Missing settings fail before the browser opens (exit 2). `lawyer-service` passes its environment to the scraper, so set these where the app runs.
 
 ### Evening refresh: `--skip-details`
 
@@ -59,9 +76,10 @@ The search still lists every case (one CAPTCHA), but the detail pages of the CNR
 
 | File | Job |
 |---|---|
-| `scrapper/config.py` | URL, timeouts, delay between case pages, headless switch |
+| `scrapper/config.py` | URL, timeouts, delays, CAPTCHA mode (headless in Telegram mode) |
 | `scrapper/browser.py` | start/stop Chrome (`with open_browser() as driver:`) |
-| `scrapper/search.py` | fill the Advocate → Bar Code form, CAPTCHA, Go |
+| `scrapper/search.py` | fill the Advocate → Bar Code form, CAPTCHA (browser or Telegram), Go |
+| `scrapper/telegram.py` | send the CAPTCHA image to the operator, wait for their reply (standard library only) |
 | `scrapper/parser.py` | results table → cases, detail page → detail fields |
 | `scrapper/scraper.py` | the flow: search once, then open each case |
 | `scrapper/normalizer.py` | pure clean-up functions (dates, names, court/judge, CNR) |
@@ -75,11 +93,10 @@ cd scrapper
 ../.venv/bin/pytest
 ```
 
-No browser or network needed: they cover the normalizer and argument parsing.
+No browser or network needed: pages and Telegram are faked.
 
 ## Known limitations
 
-- The CAPTCHA is solved manually (stdin prompt).
-- A wrong CAPTCHA isn't detected yet: depending on how eCourts reports it, the run ends as "0 cases" (with the site's message logged) or as a timeout (exit 3). Detecting it needs one look at what the site shows for a wrong CAPTCHA.
+- A person still reads every CAPTCHA (in the browser, or on Telegram); nothing is solved automatically.
 - Only the first petitioner/respondent from the results list is captured.
 - Disposed cases are reported with `caseStatus: "UNKNOWN"` (not seen yet).
