@@ -9,14 +9,21 @@ from selenium.webdriver.support.select import Select
 from selenium.webdriver.support.wait import WebDriverWait
 
 import config
-from errors import CaptchaNotSolvedError, InvalidInputError
+from errors import CaptchaNotSolvedError, InvalidInputError, SiteUnavailableError
+from telegram import TelegramCaptcha
 
 RESULTS_BOX_ID = "res_adv_name"
 CAPTCHA_INPUT_ID = "adv_captcha_code"
+CAPTCHA_IMAGE_ID = "captcha_image"
+GO_BUTTON_XPATH = "//button[@onclick='submit_adv_name()']"
 
 # What a search can end in, read from the page after Go (see search_outcome)
 ANSWERED = "answered"            # the results box was filled: a table, or "Record not found"
 WRONG_CAPTCHA = "wrong captcha"  # eCourts' pop-up said "Invalid Captcha..."
+
+# eCourts' own trouble, shown in the same pop-up after Go (seen 28 Dec 2026:
+# "Connection to server failed try after some time....")
+SERVER_TROUBLE_MARKERS = ("connection to server failed", "try after some time")
 
 # eCourts shows validation errors in a pop-up (#validateError), not in the results box.
 # Its text stays in the page after it's closed, so only a VISIBLE pop-up counts.
@@ -26,9 +33,12 @@ if (!popup || !(popup.classList.contains('show') || getComputedStyle(popup).disp
 const message = popup.querySelector('.alert-danger-cust');
 return message ? message.textContent : '';
 """
+# The pop-up's own close button first, as a person would. eCourts' closeModel() only swaps the
+# CSS class: in headless Chrome the pop-up stays drawn over the form (seen 28 Dec 2026).
 CLOSE_ERROR_POPUP_JS = """
-if (typeof closeModel === 'function') { closeModel({modal_id: 'validateError'}); }
-else { const close = document.querySelector('#validateError .btn-close'); if (close) close.click(); }
+const close = document.querySelector('#validateError .btn-close');
+if (close) { close.click(); }
+else if (typeof closeModel === 'function') { closeModel({modal_id: 'validateError'}); }
 """
 
 
@@ -100,13 +110,16 @@ def search_outcome(results_text, popup_text):
     """What the page shows after Go: ANSWERED, WRONG_CAPTCHA, or None (nothing yet, keep waiting).
 
     results_text: the results box's text. popup_text: the VISIBLE error pop-up's text ("" if none).
-    A pop-up about anything other than the CAPTCHA (e.g. a missing bar number) is our bad input.
+    A pop-up about eCourts' own trouble is SiteUnavailableError (retry later); about anything else
+    (e.g. a missing bar number) it is our bad input.
     Pure function (no browser), tested in test/test_search.py.
     """
     popup = " ".join((popup_text or "").split())
     if popup:
         if "captcha" in popup.lower():
             return WRONG_CAPTCHA
+        if any(marker in popup.lower() for marker in SERVER_TROUBLE_MARKERS):
+            raise SiteUnavailableError(f"eCourts said: {popup}")
         raise InvalidInputError(f"eCourts rejected the search: {popup}")
     if (results_text or "").strip():
         return ANSWERED
@@ -133,11 +146,12 @@ def _type_into(driver, element_id, text):
     field.send_keys(text)
 
 
-def search_complex(driver, complex_value, bar_state, bar_code, bar_year):
+def search_complex(driver, complex_value, bar_state, bar_code, bar_year, captcha=None):
     """Searches ONE complex on the already-open page and returns the results box element.
 
     complex_value: the dropdown option value from open_search_page ('1140025@6,7@N').
-    The human types the CAPTCHA and clicks Go; nothing is read from the terminal.
+    Browser mode: the human types the CAPTCHA and clicks Go; nothing is read from the terminal.
+    captcha (Telegram mode): a TelegramCaptcha; the image goes to the operator and their reply is typed in.
     """
     wait = WebDriverWait(driver, config.WAIT_TIMEOUT_SEC)
     code = complex_code_of(complex_value)
@@ -163,8 +177,14 @@ def search_complex(driver, complex_value, bar_state, bar_code, bar_year):
     if _popup_text(driver):
         _close_error_popup(driver)
 
-    # 5. The human types the CAPTCHA and clicks Go; a wrong one can be retyped (eCourts shows a new image)
-    _wait_for_answer(driver, code)
+    # 5. The CAPTCHA, by a human at the browser or by the operator on Telegram; a wrong one can be
+    #    retyped (eCourts shows a new image)
+    if captcha:
+        label = f"{Select(driver.find_element(By.ID, 'court_complex_code')).first_selected_option.text} · " \
+                f"{bar_state}/{bar_code}/{bar_year}"
+        _answer_by_telegram(driver, code, captcha, label)
+    else:
+        _wait_for_answer(driver, code)
     return driver.find_element(By.ID, RESULTS_BOX_ID)
 
 
@@ -190,3 +210,52 @@ def _wait_for_answer(driver, code):
             raise CaptchaNotSolvedError(f"wrong CAPTCHA {attempt} times for complex {code}")
         print(f"[{code}] eCourts says the CAPTCHA was wrong ({attempt} of {config.CAPTCHA_ATTEMPTS}). "
               f"Type the new one and click Go...", file=sys.stderr, flush=True)
+
+
+def telegram_captcha():
+    """The Telegram helper when CAPTCHA_MODE=telegram, else None (a person at the browser)."""
+    if config.CAPTCHA_MODE == "telegram":
+        return TelegramCaptcha.from_env()
+    if config.CAPTCHA_MODE != "browser":
+        raise InvalidInputError(f"CAPTCHA_MODE must be browser or telegram, got {config.CAPTCHA_MODE!r}")
+    return None
+
+
+def _answer_by_telegram(driver, code, captcha, label):
+    """Telegram mode (LA-13): send the CAPTCHA image to the operator, type their reply, click Go.
+    Same rules as a person at the browser: up to config.CAPTCHA_ATTEMPTS wrong ones, then exit 6;
+    no reply within config.CAPTCHA_WAIT_SEC is exit 6 too (the job retries later)."""
+    minutes = config.CAPTCHA_WAIT_SEC // 60
+    for attempt in range(1, config.CAPTCHA_ATTEMPTS + 1):
+        image = driver.find_element(By.ID, CAPTCHA_IMAGE_ID)
+        note = "" if attempt == 1 else f" (wrong, try {attempt} of {config.CAPTCHA_ATTEMPTS})"
+        print(f"[{code}] CAPTCHA sent to Telegram{note}, waiting up to {minutes} min for a reply...",
+              file=sys.stderr, flush=True)
+        answer = captcha.ask(image.screenshot_as_png,
+                             f"{label}{note}\nReply to this photo with the CAPTCHA ({minutes} min)",
+                             config.CAPTCHA_WAIT_SEC)
+        if answer is None:
+            raise CaptchaNotSolvedError(f"no reply on Telegram for complex {code} within {minutes} minutes")
+
+        old_image = image.get_attribute("src")
+        _type_into(driver, CAPTCHA_INPUT_ID, answer)
+        driver.find_element(By.XPATH, GO_BUTTON_XPATH).click()
+        outcome = WebDriverWait(driver, config.WAIT_TIMEOUT_SEC).until(
+            lambda d: search_outcome(_results_text(d), _popup_text(d)))
+        if outcome == ANSWERED:
+            return
+
+        _close_error_popup(driver)
+        if attempt == config.CAPTCHA_ATTEMPTS:
+            captcha.tell(f"{label}: wrong CAPTCHA {attempt} times, giving up for now (retry later)")
+            raise CaptchaNotSolvedError(f"wrong CAPTCHA {attempt} times for complex {code}")
+        _wait_for_new_image(driver, old_image)
+
+
+def _wait_for_new_image(driver, old_src):
+    """eCourts loads a new CAPTCHA after a wrong one; don't screenshot the old image. If the src
+    never changes, carry on: a stale image only costs one more wrong try."""
+    try:
+        WebDriverWait(driver, 5).until(lambda d: d.find_element(By.ID, CAPTCHA_IMAGE_ID).get_attribute("src") != old_src)
+    except TimeoutException:
+        pass

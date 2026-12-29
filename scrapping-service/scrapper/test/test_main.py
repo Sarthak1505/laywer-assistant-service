@@ -128,3 +128,19 @@ def test_main_passes_every_complex_once_in_order(monkeypatch, capsys):
     assert main(["--state", "Haryana", "--district", "Gurugram", "--bar", "PH/2624/2024",
                  "--court-complex", "1140024", "--court-complex", "1140025", "--court-complex", "1140024"]) == 0
     assert seen["complexes"] == ["1140024", "1140025"]     # duplicate dropped, order kept
+
+
+# ---------- CAPTCHA by Telegram (LA-13) ----------
+
+def test_telegram_mode_without_settings_fails_before_the_browser_opens(monkeypatch, capsys):
+    import config
+    monkeypatch.setattr(config, "CAPTCHA_MODE", "telegram")
+    for name in ("TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_ID", "TELEGRAM_ALLOWED_USER_IDS"):
+        monkeypatch.delenv(name, raising=False)
+    opened = []
+    monkeypatch.setattr(main_module, "open_browser", lambda: opened.append(1) or nullcontext("fake-driver"))
+
+    assert main(BASE_ARGS) == 2
+    assert opened == []   # no eCourts visit, no CAPTCHA wasted
+    out, err = capsys.readouterr()
+    assert out == "" and "TELEGRAM_BOT_TOKEN" in err
