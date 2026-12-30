@@ -331,6 +331,20 @@ class JobsIT extends AbstractIntegrationTest {
     }
 
     @Test
+    void theMorningMessagesAreQueuedWhenTheWindowCloses() {   // LA-15
+        UUID lawyer = lawyer("Ours Advocate", "PH/2/2020");
+        link(lawyer, storedCase("HRGRA00005482025", "2026-12-23"));
+
+        worker.prepare(ist(TODAY, 8, 0));    // the morning run starts; its job never runs
+        worker.prepare(ist(TODAY, 9, 30));   // window closed: report built, its message queued
+        worker.prepare(ist(TODAY, 9, 31));   // nothing more
+
+        assertThat(jdbc.queryForList("SELECT template FROM notifications WHERE lawyer_id = ?", String.class, lawyer))
+                .containsExactly("UNCHECKED_NOT_FETCHED");
+        assertThat(jdbc.queryForObject("SELECT sent_at IS NOT NULL FROM unchecked_cases", Boolean.class)).isTrue();
+    }
+
+    @Test
     void aCaseFetchedAfterTheReportIsNoLongerReported() throws Exception {   // e.g. the operator retried at 09:35
         UUID ours = lawyer("Ours Advocate", "PH/2/2020");
         link(ours, storedCase("HRGRA00005482025", "2026-12-23"));

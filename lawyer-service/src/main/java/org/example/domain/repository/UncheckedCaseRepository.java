@@ -30,6 +30,9 @@ public interface UncheckedCaseRepository extends JpaRepository<UncheckedCase, UU
             """)
     List<UncheckedRow> findRows(@Param("runDate") LocalDate runDate);
 
+    /** The morning's rows nobody has been told about yet, and still true: what LA-15 sends. */
+    List<UncheckedCase> findByRunDateAndSentAtIsNullAndResolvedAtIsNullOrderByHearingDate(LocalDate runDate);
+
     boolean existsByLawyerIdAndCaseIdAndRunDate(UUID lawyerId, UUID caseId, LocalDate runDate);
 
     /** "eCourts hasn't published the date" is sent once per hearing, not every morning. */

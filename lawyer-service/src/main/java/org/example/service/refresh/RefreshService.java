@@ -6,12 +6,14 @@ import org.example.domain.entity.Lawyer;
 import org.example.domain.entity.LawyerCase;
 import org.example.domain.entity.LawyerComplexSearch;
 import org.example.domain.entity.LegalCase;
+import org.example.domain.entity.enums.CaseField;
 import org.example.domain.repository.CaseHistoryRepository;
 import org.example.domain.repository.LawyerCaseRepository;
 import org.example.domain.repository.LawyerComplexSearchRepository;
 import org.example.domain.repository.LawyerRepository;
 import org.example.domain.repository.LegalCaseRepository;
 import org.example.service.jobs.UncheckedCaseResolver;
+import org.example.service.notifications.NotificationService;
 import org.example.service.onboarding.CaseMapper;
 import org.example.service.refresh.RefreshResult.CaseRef;
 import org.example.service.refresh.RefreshResult.Change;
@@ -61,6 +63,7 @@ public class RefreshService {
     private final ScraperClient scraper;
     private final CaseMapper caseMapper;
     private final UncheckedCaseResolver uncheckedResolver;
+    private final NotificationService notifications;
     private final TransactionTemplate transactions;
     private final Clock clock;
 
@@ -68,7 +71,7 @@ public class RefreshService {
                           LegalCaseRepository legalCaseRepository, LawyerCaseRepository lawyerCaseRepository,
                           CaseHistoryRepository caseHistoryRepository, LawyerComplexSearchRepository complexSearchRepository,
                           ScraperClient scraper, CaseMapper caseMapper, UncheckedCaseResolver uncheckedResolver,
-                          PlatformTransactionManager transactionManager, Clock clock) {
+                          NotificationService notifications, PlatformTransactionManager transactionManager, Clock clock) {
         this.planner = planner;
         this.lawyerRepository = lawyerRepository;
         this.legalCaseRepository = legalCaseRepository;
@@ -78,6 +81,7 @@ public class RefreshService {
         this.scraper = scraper;
         this.caseMapper = caseMapper;
         this.uncheckedResolver = uncheckedResolver;
+        this.notifications = notifications;
         this.transactions = new TransactionTemplate(transactionManager);
         this.clock = clock;
     }
@@ -172,7 +176,7 @@ public class RefreshService {
     /**
      * A case we already know for this lawyer: sanity check, record every changed field in
      * case_history, then update the stored case. The case is shared, so every lawyer on it sees
-     * the update; LA-15 notifies each of them from these history rows. Returns the updated case,
+     * the update, and each of them is told about a new next date (LA-15). Returns the updated case,
      * or null if it was rejected.
      */
     private LegalCase updateKnownCase(LawyerCase link, ScrapedCase scraped, LocalDate today, Instant now,
@@ -185,12 +189,17 @@ public class RefreshService {
             rejected.add(new Rejected(scraped.cnr(), problems));
             return null;   // stored case untouched: it stays due and is checked again
         }
+        boolean newNextDate = false;
         for (FieldChange change : CaseChangeDetector.detect(legalCase, scraped)) {
+            newNextDate |= change.field() == CaseField.NEXT_HEARING_DATE && change.newValue() != null;
             caseHistoryRepository.save(CaseHistory.builder().legalCase(legalCase).fieldChanged(change.field().name())
                     .oldValue(change.oldValue()).newValue(change.newValue()).detectedAt(now).build());
             changes.add(new Change(legalCase.getCnr(), legalCase.getCaseTitle(), change.field(), change.oldValue(), change.newValue()));
         }
         caseMapper.mapScrapedCaseToLegalCase(scraped, legalCase, now);
+        if (newNextDate) {
+            notifications.nextDateChanged(legalCase, now);   // after mapping: court and title as eCourts shows them now
+        }
         return legalCase;
     }
 

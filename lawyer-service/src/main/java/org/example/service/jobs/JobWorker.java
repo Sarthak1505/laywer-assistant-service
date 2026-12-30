@@ -6,6 +6,7 @@ import org.example.domain.entity.ScrapeJob;
 import org.example.domain.entity.enums.RunType;
 import org.example.domain.repository.LawyerDueSummary;
 import org.example.domain.repository.ScrapeRunRepository;
+import org.example.service.notifications.NotificationService;
 import org.example.service.refresh.LawyerNotFoundException;
 import org.example.service.refresh.RefreshPlanner;
 import org.example.service.refresh.RefreshResult;
@@ -27,7 +28,7 @@ import java.util.UUID;
 
 /**
  * The one worker (LA-11). Every 30 seconds: start a scheduled run if its window has opened,
- * expire jobs whose window closed, build the morning report after 09:30, then run ready jobs
+ * expire jobs whose window closed, build the morning report after 09:30 and queue its messages, then run ready jobs
  * one at a time: date refreshes and the Sunday discovery (LA-12). One browser at a time: polite
  * to eCourts, one CAPTCHA on screen.
  *
@@ -44,19 +45,21 @@ public class JobWorker {
     private final RefreshPlanner planner;
     private final RefreshService refreshService;
     private final UncheckedReportService reportService;
+    private final NotificationService notifications;
     private final AppProperties properties;
     private final Clock clock;
     private boolean interruptedJobsReset;
 
     public JobWorker(JobQueue queue, JobSchedule schedule, ScrapeRunRepository runs, RefreshPlanner planner,
-                     RefreshService refreshService, UncheckedReportService reportService, AppProperties properties,
-                     Clock clock) {
+                     RefreshService refreshService, UncheckedReportService reportService,
+                     NotificationService notifications, AppProperties properties, Clock clock) {
         this.queue = queue;
         this.schedule = schedule;
         this.runs = runs;
         this.planner = planner;
         this.refreshService = refreshService;
         this.reportService = reportService;
+        this.notifications = notifications;
         this.properties = properties;
         this.clock = clock;
     }
@@ -148,6 +151,7 @@ public class JobWorker {
         for (ScrapeRunRepository.StartedRun run : runs.unreported(RunType.MORNING)) {
             if (!now.isBefore(schedule.deadline(RunType.MORNING, run.runDate()))) {
                 reportService.build(run.runDate(), now);
+                notifications.uncheckedReport(run.runDate(), now);   // the 9:30 messages (LA-15)
                 runs.markReported(RunType.MORNING, run.runDate(), now);
             }
         }
