@@ -81,6 +81,9 @@ class AdminLawyerOnboardingIT extends AbstractIntegrationTest {
         assertThat(lawyer).containsEntry("codes", SOHNA).containsEntry("total_cases_tracked", 2);
         // every court searched counts as a search, so discovery knows when each was last looked at (LA-12)
         assertThat(count("lawyer_complex_searches")).isEqualTo(3);
+        // LA-16: the welcome message is queued with the lawyer
+        assertThat(jdbc.queryForObject("SELECT template FROM notifications", String.class)).isEqualTo("WELCOME_LAWYER");
+        assertThat(jdbc.queryForObject("SELECT body FROM notifications", String.class)).contains("We now track your 2 cases");
 
         Map<String, Object> legalCase = jdbc.queryForMap("""
                 SELECT next_hearing_date, case_status, array_to_string(petitioners, ',') AS petitioners,
@@ -127,6 +130,7 @@ class AdminLawyerOnboardingIT extends AbstractIntegrationTest {
         assertThat(count("lawyers")).isZero();
         assertThat(count("legal_cases")).isZero();
         assertThat(count("lawyer_cases")).isZero();
+        assertThat(count("notifications")).isZero();
     }
 
     @Test

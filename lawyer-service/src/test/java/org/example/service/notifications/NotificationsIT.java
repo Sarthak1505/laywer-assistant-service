@@ -112,7 +112,8 @@ class NotificationsIT extends AbstractIntegrationTest {
                 VakeelSahab: next date updated.
                 Case: CS/1/2026 A vs B
                 Court: Civil Judge, Sohna
-                Next date: 13 Jan 2027""";
+                Next date: 13 Jan 2027
+                We will message you again if it changes.""";
         assertThat(bodiesFor(yashdeep)).containsExactly(expected);
         assertThat(bodiesFor(partner)).containsExactly(expected);
         assertThat(bodiesFor(stopped)).isEmpty();
@@ -209,6 +210,27 @@ class NotificationsIT extends AbstractIntegrationTest {
         assertThat((String) row.get("last_error")).contains("provider down");
         dispatcher.sendDue(NOON.plusSeconds(3600));
         assertThat(jdbc.queryForObject("SELECT attempts FROM notifications", Integer.class)).isEqualTo(3);
+    }
+
+    @Test
+    void aRequestMetaRejectsFailsAtOnceAndKeepsMetasIdWhenSent() {   // LA-16
+        UUID lawyer = lawyer("Yashdeep Sharma", "PH/2624/2024", "9800001111");
+        UUID caseId = storedCase(CNR, "2027-01-13");
+        link(lawyer, caseId, true);
+        notificationService.nextDateChanged(legalCaseRepository.findById(caseId).orElseThrow(), NOON);
+        doThrow(new NotificationSendException("WhatsApp answered HTTP 400: template does not exist", false))
+                .when(sender).send(anyString(), any());
+
+        dispatcher.sendDue(NOON);
+
+        assertThat(jdbc.queryForMap("SELECT status, attempts FROM notifications"))
+                .containsEntry("status", "FAILED").containsEntry("attempts", 1);   // no retries: same answer every time
+
+        jdbc.update("UPDATE notifications SET status = 'PENDING'");
+        org.mockito.Mockito.reset(sender);
+        when(sender.send(anyString(), any())).thenReturn("wamid.TEST123");
+        dispatcher.sendDue(NOON);
+        assertThat(jdbc.queryForObject("SELECT provider_message_id FROM notifications", String.class)).isEqualTo("wamid.TEST123");
     }
 
     @Test

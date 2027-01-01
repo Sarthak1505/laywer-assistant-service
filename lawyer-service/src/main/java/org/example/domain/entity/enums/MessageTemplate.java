@@ -9,11 +9,15 @@ import java.util.List;
  */
 public enum MessageTemplate {
 
+    WELCOME_LAWYER("welcome_lawyer", 2, """
+            VakeelSahab: welcome, {{1}}. We now track your {{2}} cases on eCourts. We will message you here when a next date changes, and at 9:30 AM if we could not check a date."""),
+
     NEXT_DATE_CHANGED("next_date_changed", 3, """
             VakeelSahab: next date updated.
             Case: {{1}}
             Court: {{2}}
-            Next date: {{3}}"""),
+            Next date: {{3}}
+            We will message you again if it changes."""),
 
     UNCHECKED_ECOURTS_UNAVAILABLE("unchecked_ecourts_unavailable", 1, """
             VakeelSahab: eCourts was unavailable last night and this morning, so we could not get the next date for: {{1}}. Please check on eCourts or at the court."""),

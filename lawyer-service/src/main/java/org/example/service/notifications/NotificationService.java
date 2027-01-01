@@ -1,6 +1,7 @@
 package org.example.service.notifications;
 
 import org.example.constants.TimeConstants;
+import org.example.domain.entity.Lawyer;
 import org.example.domain.entity.LawyerCase;
 import org.example.domain.entity.LegalCase;
 import org.example.domain.entity.Notification;
@@ -53,6 +54,12 @@ public class NotificationService {
         this.lawyerCaseRepository = lawyerCaseRepository;
         this.legalCaseRepository = legalCaseRepository;
         this.uncheckedRepository = uncheckedRepository;
+    }
+
+    /** After onboarding (LA-16): the first message, so the lawyer knows this number is us. */
+    public void welcome(Lawyer lawyer, int caseCount, Instant now) {
+        queue(lawyer.getId(), MessageTemplate.WELCOME_LAWYER,
+                List.of(MessageText.variable(lawyer.getName()), String.valueOf(caseCount)), now);
     }
 
     /**
