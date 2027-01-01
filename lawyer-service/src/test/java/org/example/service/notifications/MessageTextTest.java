@@ -54,11 +54,15 @@ class MessageTextTest {
     void aTemplateFillsItsVariablesInOrder() {
         assertThat(MessageTemplate.NEXT_DATE_CHANGED.render(List.of("CS/1/2026 A vs B", "Civil Judge, Sohna", "13 Jan 2027")))
                 .isEqualTo("""
-                        VakeelSahab: next date updated.
+                        *Next date updated*
+
                         Case: CS/1/2026 A vs B
+
                         Court: Civil Judge, Sohna
+
                         Next date: 13 Jan 2027
-                        We will message you again if it changes.""");
+
+                        We will message you when the court gives a new date.""");
         assertThatThrownBy(() -> MessageTemplate.NEXT_DATE_CHANGED.render(List.of("only one")))
                 .isInstanceOf(IllegalArgumentException.class);
     }

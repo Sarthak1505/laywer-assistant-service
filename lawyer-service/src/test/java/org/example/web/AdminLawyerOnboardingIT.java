@@ -83,7 +83,7 @@ class AdminLawyerOnboardingIT extends AbstractIntegrationTest {
         assertThat(count("lawyer_complex_searches")).isEqualTo(3);
         // LA-16: the welcome message is queued with the lawyer
         assertThat(jdbc.queryForObject("SELECT template FROM notifications", String.class)).isEqualTo("WELCOME_LAWYER");
-        assertThat(jdbc.queryForObject("SELECT body FROM notifications", String.class)).contains("We now track your 2 cases");
+        assertThat(jdbc.queryForObject("SELECT body FROM notifications", String.class)).contains("We are now tracking your 2 cases");
 
         Map<String, Object> legalCase = jdbc.queryForMap("""
                 SELECT next_hearing_date, case_status, array_to_string(petitioners, ',') AS petitioners,
