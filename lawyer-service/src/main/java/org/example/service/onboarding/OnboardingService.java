@@ -12,6 +12,7 @@ import org.example.domain.repository.LawyerComplexSearchRepository;
 import org.example.domain.repository.LawyerRepository;
 import org.example.domain.repository.LegalCaseRepository;
 import org.example.service.jobs.UncheckedCaseResolver;
+import org.example.service.notifications.NotificationService;
 import org.example.service.onboarding.OnboardingResult.CaseSummary;
 import org.example.service.scraper.ScrapedCase;
 import org.example.service.scraper.ScraperClient;
@@ -48,13 +49,14 @@ public class OnboardingService {
     private final ScraperClient scraper;
     private final CaseMapper caseMapper;
     private final UncheckedCaseResolver uncheckedResolver;
+    private final NotificationService notifications;
     private final AppProperties.Coverage coverage;
     private final TransactionTemplate transactions;
     private final Clock clock;
 
     public OnboardingService(LawyerRepository lawyerRepository, LegalCaseRepository legalCaseRepository, LawyerCaseRepository lawyerCaseRepository,
                              LawyerComplexSearchRepository complexSearchRepository, ScraperClient scraper, CaseMapper caseMapper, UncheckedCaseResolver uncheckedResolver,
-                             AppProperties properties,
+                             NotificationService notifications, AppProperties properties,
                              PlatformTransactionManager transactionManager, Clock clock) {
         this.lawyerRepository = lawyerRepository;
         this.legalCaseRepository = legalCaseRepository;
@@ -63,6 +65,7 @@ public class OnboardingService {
         this.scraper = scraper;
         this.caseMapper = caseMapper;
         this.uncheckedResolver = uncheckedResolver;
+        this.notifications = notifications;
         this.coverage = properties.coverage();
         this.transactions = new TransactionTemplate(transactionManager);
         this.clock = clock;
@@ -140,6 +143,7 @@ public class OnboardingService {
         uncheckedResolver.casesRead(readCases, now);
         recordSearches(lawyer, casesByComplex.keySet(), now);
         lawyer.setTotalCasesTracked(summaries.size());   // saved at commit: the entity is managed
+        notifications.welcome(lawyer, summaries.size(), now);   // queued with the lawyer: rolled back together
         LOGGER.info("Onboarded {} ({}): {} case(s) in complexes {}",
                 lawyer.getName(), barNumber, summaries.size(), lawyer.getCourtComplexCodes());
         return new OnboardingResult(lawyer.getId(), lawyer.getName(), barNumber,

@@ -18,8 +18,9 @@ import java.util.Optional;
 /**
  * Sends queued messages every 30 seconds (LA-15). Its own scheduled task, on its own thread
  * (spring.task.scheduling.pool.size), so messages go out while the job worker is in a
- * 20-minute scrape. A failed send is retried 5 minutes later; after 3 attempts it is FAILED
- * and the operator is alerted in the log (Telegram alerts: LA-33).
+ * 20-minute scrape. A failed send is retried 5 minutes later; after 3 attempts, or at once if
+ * retrying can't help (unknown template, invalid number), it is FAILED and the operator is
+ * alerted in the log (Telegram alerts: LA-33).
  */
 @Service
 public class NotificationDispatcher {
@@ -69,17 +70,18 @@ public class NotificationDispatcher {
                 notification.setLastError("lawyer removed or paused before the message was sent");
                 return false;
             }
-            sender.send(lawyer.get().getWhatsappNumber(), notification);
+            notification.setProviderMessageId(sender.send(lawyer.get().getWhatsappNumber(), notification));
             notification.setStatus(NotificationStatus.SENT);
             notification.setSentAt(now);
             notification.setLastError(null);
             return true;
         } catch (RuntimeException e) {
             notification.setLastError(e.toString());
-            if (notification.getAttempts() >= NotificationConstants.MAX_ATTEMPTS) {
+            boolean retryable = !(e instanceof NotificationSendException send) || send.retryable();
+            if (!retryable || notification.getAttempts() >= NotificationConstants.MAX_ATTEMPTS) {
                 notification.setStatus(NotificationStatus.FAILED);
-                LOGGER.error("ALERT: message {} to lawyer {} failed {} times: {}", notification.getId(),
-                        notification.getLawyerId(), notification.getAttempts(), e.toString());
+                LOGGER.error("ALERT: message {} ({}) to lawyer {} failed after {} attempt(s): {}", notification.getId(),
+                        notification.getTemplate(), notification.getLawyerId(), notification.getAttempts(), e.getMessage());
             } else {
                 notification.setNextAttemptAt(now.plus(NotificationConstants.RETRY_DELAY));
                 LOGGER.warn("Message {} not sent ({}), retrying at {}", notification.getId(), e,

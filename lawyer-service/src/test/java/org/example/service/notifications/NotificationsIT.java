@@ -109,10 +109,15 @@ class NotificationsIT extends AbstractIntegrationTest {
         refreshService.refresh(yashdeep);   // only Yashdeep's search ran
 
         String expected = """
-                VakeelSahab: next date updated.
+                *Next date updated*
+
                 Case: CS/1/2026 A vs B
+
                 Court: Civil Judge, Sohna
-                Next date: 13 Jan 2027""";
+
+                Next date: 13 Jan 2027
+
+                We will message you when the court gives a new date.""";
         assertThat(bodiesFor(yashdeep)).containsExactly(expected);
         assertThat(bodiesFor(partner)).containsExactly(expected);
         assertThat(bodiesFor(stopped)).isEmpty();
@@ -170,10 +175,11 @@ class NotificationsIT extends AbstractIntegrationTest {
         assertThat(notificationService.uncheckedReport(TODAY, NOON)).isZero();   // rows are marked sent
 
         assertThat(bodiesFor(lawyer)).containsExactlyInAnyOrder(
-                "VakeelSahab: eCourts has not published the next date yet for: CS/1/2026 A vs B (hearing 21 Dec). "
-                        + "We will keep checking and message you when it appears.",
-                "VakeelSahab: we could not fetch the latest next date for: CS/1/2026 A vs B (hearing 22 Dec); "
-                        + "CS/1/2026 A vs B (hearing 23 Dec). Please check on eCourts; we are looking into it.");
+                "*Next date not published yet*\n\neCourts has not published the next date for:\n\n"
+                        + "CS/1/2026 A vs B (hearing 21 Dec)\n\nWe will keep checking and message you when it appears.",
+                "*Could not get the next date*\n\nWe could not fetch the latest next date for:\n\n"
+                        + "CS/1/2026 A vs B (hearing 22 Dec); CS/1/2026 A vs B (hearing 23 Dec)\n\n"
+                        + "Please check on eCourts. We are looking into it.");
         assertThat(jdbc.queryForObject("SELECT count(*) FROM unchecked_cases WHERE sent_at IS NULL", Integer.class)).isZero();
     }
 
@@ -186,7 +192,7 @@ class NotificationsIT extends AbstractIntegrationTest {
         refreshService.refresh(lawyer);    // the operator retried before 09:30: we have the date now
 
         assertThat(notificationService.uncheckedReport(TODAY, NOON)).isZero();
-        assertThat(bodiesFor(lawyer)).singleElement().asString().startsWith("VakeelSahab: next date updated.");
+        assertThat(bodiesFor(lawyer)).singleElement().asString().startsWith("*Next date updated*");
     }
 
     // ---- sending ------------------------------------------------------------------------------
@@ -209,6 +215,27 @@ class NotificationsIT extends AbstractIntegrationTest {
         assertThat((String) row.get("last_error")).contains("provider down");
         dispatcher.sendDue(NOON.plusSeconds(3600));
         assertThat(jdbc.queryForObject("SELECT attempts FROM notifications", Integer.class)).isEqualTo(3);
+    }
+
+    @Test
+    void aRequestMetaRejectsFailsAtOnceAndKeepsMetasIdWhenSent() {   // LA-16
+        UUID lawyer = lawyer("Yashdeep Sharma", "PH/2624/2024", "9800001111");
+        UUID caseId = storedCase(CNR, "2027-01-13");
+        link(lawyer, caseId, true);
+        notificationService.nextDateChanged(legalCaseRepository.findById(caseId).orElseThrow(), NOON);
+        doThrow(new NotificationSendException("WhatsApp answered HTTP 400: template does not exist", false))
+                .when(sender).send(anyString(), any());
+
+        dispatcher.sendDue(NOON);
+
+        assertThat(jdbc.queryForMap("SELECT status, attempts FROM notifications"))
+                .containsEntry("status", "FAILED").containsEntry("attempts", 1);   // no retries: same answer every time
+
+        jdbc.update("UPDATE notifications SET status = 'PENDING'");
+        org.mockito.Mockito.reset(sender);
+        when(sender.send(anyString(), any())).thenReturn("wamid.TEST123");
+        dispatcher.sendDue(NOON);
+        assertThat(jdbc.queryForObject("SELECT provider_message_id FROM notifications", String.class)).isEqualTo("wamid.TEST123");
     }
 
     @Test

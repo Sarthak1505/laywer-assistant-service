@@ -9,20 +9,52 @@ import java.util.List;
  */
 public enum MessageTemplate {
 
+    WELCOME_LAWYER("welcome_lawyer", 2, """
+            *Welcome, {{1}}*
+
+            We are now tracking your {{2}} cases on eCourts.
+
+            We will message you here when a next date changes.
+
+            If we could not check a date, we will tell you at 9:30 AM."""),
+
     NEXT_DATE_CHANGED("next_date_changed", 3, """
-            VakeelSahab: next date updated.
+            *Next date updated*
+
             Case: {{1}}
+
             Court: {{2}}
-            Next date: {{3}}"""),
+
+            Next date: {{3}}
+
+            We will message you when the court gives a new date."""),
 
     UNCHECKED_ECOURTS_UNAVAILABLE("unchecked_ecourts_unavailable", 1, """
-            VakeelSahab: eCourts was unavailable last night and this morning, so we could not get the next date for: {{1}}. Please check on eCourts or at the court."""),
+            *Next date not available*
+
+            eCourts was unavailable, so we could not get the next date for:
+
+            {{1}}
+
+            Please check on eCourts or at the court."""),
 
     UNCHECKED_NOT_PUBLISHED("unchecked_not_published", 1, """
-            VakeelSahab: eCourts has not published the next date yet for: {{1}}. We will keep checking and message you when it appears."""),
+            *Next date not published yet*
+
+            eCourts has not published the next date for:
+
+            {{1}}
+
+            We will keep checking and message you when it appears."""),
 
     UNCHECKED_NOT_FETCHED("unchecked_not_fetched", 1, """
-            VakeelSahab: we could not fetch the latest next date for: {{1}}. Please check on eCourts; we are looking into it.""");
+            *Could not get the next date*
+
+            We could not fetch the latest next date for:
+
+            {{1}}
+
+            Please check on eCourts. We are looking into it.""");
 
     private final String templateName;
     private final int variableCount;

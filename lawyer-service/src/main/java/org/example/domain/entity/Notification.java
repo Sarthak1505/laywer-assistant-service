@@ -54,4 +54,7 @@ public class Notification {
     private Instant createdAt;
     @Column(name = "sent_at")
     private Instant sentAt;
+    /** Meta's id for the sent message ("wamid..."); delivery statuses refer to it (V8). */
+    @Column(name = "provider_message_id")
+    private String providerMessageId;
 }

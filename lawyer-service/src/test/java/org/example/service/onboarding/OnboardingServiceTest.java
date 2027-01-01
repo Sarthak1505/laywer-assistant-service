@@ -10,6 +10,7 @@ import org.example.domain.repository.LawyerComplexSearchRepository;
 import org.example.domain.repository.LawyerRepository;
 import org.example.domain.repository.LegalCaseRepository;
 import org.example.service.jobs.UncheckedCaseResolver;
+import org.example.service.notifications.NotificationService;
 import org.example.service.scraper.ScrapeFailedException;
 import org.example.service.scraper.ScrapeFailedException.Reason;
 import org.example.service.scraper.ScrapedCase;
@@ -68,7 +69,7 @@ class OnboardingServiceTest {
     private OnboardingService service(ScraperClient scraper) {
         return new OnboardingService(lawyers, cases, links, mock(LawyerComplexSearchRepository.class), scraper,
                 new CaseMapper(objectMapper),
-                mock(UncheckedCaseResolver.class), PROPERTIES,
+                mock(UncheckedCaseResolver.class), mock(NotificationService.class), PROPERTIES,
                 mock(PlatformTransactionManager.class), Clock.fixed(NOW, ZoneOffset.UTC));
     }
 
